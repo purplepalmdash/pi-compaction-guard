@@ -108,7 +108,9 @@ bash install.sh --targets "lan-ollama/qwen3:14b,lan-vllm/DeepSeek-R1-Q4"
 auto target (settings default): lan-ollama/qwen3:14b
 backup -> <你的目录>/changes/backup/20261203-091034
 APPLY  models.json  : lan-ollama/qwen3:14b.compat.thinkingFormat = 'qwen-chat-template'
-APPLY  settings.json: compaction.modelOverrides['lan-ollama/qwen3:14b'] = {'reserveTokens': 24000, 'keepRecentTokens': 20000}
+sizing (auto):
+  lan-ollama/qwen3:14b    window 40960 from models.json -> reserveTokens 12000 keepRecentTokens 12000
+APPLY  settings.json: compaction.modelOverrides['lan-ollama/qwen3:14b'] = {'reserveTokens': 12000, 'keepRecentTokens': 12000}
 APPLY  extensions   : install <你的目录>/extension/compaction-guard.ts -> ~/.pi/agent/extensions/compaction-guard.ts
 [3/4] extension -> ~/.pi/agent/extensions/compaction-guard.ts
 [4/4] done.
@@ -135,9 +137,9 @@ bash verify/selfcheck.sh
 这时应该看到：
 
 ```
-  lan-ollama/qwen3:14b            True      40960/-      8192   qwen-chat-template  {"reserveTokens":24000,…}  config set
+  lan-ollama/qwen3:14b            True      40960/-      8192   qwen-chat-template  {"reserveTokens":12000,…}  config set
   thinkingFormat : OK (qwen-chat-template)
-  compaction.modelOverrides[lan-ollama/qwen3:14b] = {"reserveTokens": 24000, "keepRecentTokens": 20000}
+  compaction.modelOverrides[lan-ollama/qwen3:14b] = {"reserveTokens": 12000, "keepRecentTokens": 12000}
   needing config: 0   config set: 1   guard extension: installed
   compaction-guard.ts
   ⚠ owns session_before_compact: compaction-guard.ts
@@ -218,7 +220,7 @@ thinkingFormat=qwen-chat-template thinkingLevel=off    -> OK   (清单 2359 字�
 | Pi 提示 `server rejected chat_template_kwargs; continuing without the body flag` | 你的服务器不认这个参数。不影响使用：守护会自动丢掉它继续；想找到你服务器认的参数就跑 `verify/probe_gateway.sh`（第 6b 节） |
 | `/reload` 后还是报原错误 | ① `bash verify/selfcheck.sh` 看三行是否都 OK；② 确认你改的是**当前这台机器**的 `~/.pi/agent`（容器/远程机器要各装一次）；③ `pi --version` 是否 1.7.x |
 | selfcheck 里出现两行 `⚠ owns session_before_compact` | 删掉多余的同类扩展（保留 `compaction-guard.ts`，或保留另一个但删这个） |
-| 看到 `Original context retained` | 说明模型连分半后的小块都写不完：把 `settings.json` 里该模型的 `keepRecentTokens` 调小（例：`20000 → 12000`）、`reserveTokens` 调大（例：`24000 → 32000`），或让服务端开更大窗口（第 6 节末） |
+| 看到 `Original context retained` | 说明模型连分半后的小块都写不完：`bash install.sh --targets '<provider>/<模型>' --reserve <更大> --keep <更小>` 重跑一次（这两个值就在 `settings.json` 的 `compaction.modelOverrides` 里），或让服务端开更大窗口（6c） |
 | Pi 启动时打印扩展相关错误，并且又出现原报错 | Pi 升级后扩展 API 变了：先跑 `bash verify/e2e_compaction.sh`；扩展报错时 Pi 会自动回落到默认压缩（= 原行为），不会卡死 |
 | 想临时对比"有没有守护" | `PI_COMPACTION_GUARD=0 pi …`（只对这一次运行关闭）；想看全过程日志用 `PI_COMPACTION_GUARD_VERBOSE=1 pi …` |
 | 想彻底撤销 | 第 7 节 |
@@ -271,7 +273,7 @@ refusing to apply: server advertises only 131072
 
 **顺序很重要**：先确认服务端真的回报新窗口（`bash verify/selfcheck.sh` 最后一行 `server context=262144`），
 再让脚本写 `models.json`。服务端只有 131072 却把 `contextWindow` 写成 262144，会得到"请求溢出"而不是更长的会话。
-（256K 下推荐参数：`reserveTokens 24576`、`keepRecentTokens 87568`；细节见 `verify/out/sizing-plan.md`。）
+（`install.sh` 已经按窗口算好了——256K 会给 `reserveTokens 47186 / keepRecentTokens 40632`。`plan_for_window.py` 还会给另一种策略的数（限额压缩：`24576 / 87568`），细节见 `verify/out/sizing-plan.md`。）
 
 ### 6d 换非 Qwen 系模型
 
@@ -301,7 +303,7 @@ rm ~/.pi/agent/extensions/compaction-guard.ts   # 扩展不会被脚本自动删
 会动（只这些）：
 
 1. `~/.pi/agent/models.json`：在**你指定的那些模型**（不带参数时就是 settings 默认模型；`--all-at-risk` 时是所有推理模型）里加一个 `compat.thinkingFormat`
-2. `~/.pi/agent/settings.json`：给同一批模型加 `compaction.modelOverrides["<provider>/<模型>"] = {reserveTokens: 24000, keepRecentTokens: 20000}`
+2. `~/.pi/agent/settings.json`：给同一批模型加 `compaction.modelOverrides["<provider>/<模型>"] = {reserveTokens, keepRecentTokens}`，数值按各模型窗口算（算法 `verify/sizing.py`；`--reserve`/`--keep` 可覆盖）
 3. 新增一个文件：`~/.pi/agent/extensions/compaction-guard.ts`（一个文件对所有模型生效；只想保护部分模型就用 `PI_COMPACTION_GUARD_ONLY`）
 
 不会动：API key、默认 provider/model、你没指定的模型、`maxTokens`/`contextWindow`（除非你自己跑 6c）、Pi 安装本体的任何一行代码。

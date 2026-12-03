@@ -8,8 +8,11 @@
 #   bash install.sh --provider p --model-id m
 #   PI_AGENT_DIR=/other/.pi/agent bash install.sh
 #
-# Any other flag accepted by changes/apply_changes.py is passed through
-# (--dry-run, --thinking-format, --reserve, --keep). --dry-run also skips copying the extension.
+# Any other flag accepted by changes/apply_changes.py is passed through:
+#   --dry-run            (also skips copying the extension)
+#   --thinking-format <fmt|none>
+#   --reserve N / --keep N      fix one number instead of deriving it from the window
+#   --sizing fixed              use the measured 128K pair (24000/20000) instead of auto sizing
 set -uo pipefail
 cd "$(dirname "$0")"
 AGENT="${PI_AGENT_DIR:-$HOME/.pi/agent}"

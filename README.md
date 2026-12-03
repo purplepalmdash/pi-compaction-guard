@@ -53,7 +53,7 @@ rm ~/.pi/agent/extensions/compaction-guard.ts
 | # | Change | File |
 |---|---|---|
 | A | `compat.thinkingFormat: "qwen-chat-template"` — makes "don't think for this request" effective on this gateway (`chat_template_kwargs.enable_thinking: false`; a top-level `enable_thinking` is ignored by llama.cpp) | `~/.pi/agent/models.json` (that one model only) |
-| B | `compaction.modelOverrides["<provider>/<model>"] = {reserveTokens: 24000, keepRecentTokens: 20000}` — compact earlier and summarise a smaller span, so a summary fits the budget it is given | `~/.pi/agent/settings.json` |
+| B | `compaction.modelOverrides["<provider>/<model>"] = {reserveTokens, keepRecentTokens}` — compact earlier and summarise a smaller span, so a summary fits the budget it is given. Sized from **that model's own window** (server answer if reachable, else `models.json`): 40960 → 12000/12000, 131072 → 23592/20316, 262144 → 47186/40632, 524288 → 65536/81265; `--reserve`/`--keep`/`--sizing fixed` override, values are clamped to the window (`verify/sizing.py`) | `~/.pi/agent/settings.json` |
 | C | The **guard extension**: forces `thinkingLevel: "off"` for the summarisation call (a second lock, in case `compat` is absent), retries with a **bounded split-and-merge** if the summary still hits the cap, and otherwise **cancels the compaction** instead of writing a broken checkpoint | `~/.pi/agent/extensions/compaction-guard.ts` |
 
 Untouched: API keys, your default provider/model, other providers/models, `maxTokens` / `contextWindow`, and **every

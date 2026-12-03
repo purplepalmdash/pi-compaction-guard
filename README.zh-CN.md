@@ -45,7 +45,7 @@ rm ~/.pi/agent/extensions/compaction-guard.ts
 | # | 改动 | 文件 |
 |---|---|---|
 | A | `compat.thinkingFormat: "qwen-chat-template"`：让这个网关真正接受"这次请求别思考"（`chat_template_kwargs.enable_thinking: false`；顶层 `enable_thinking` 会被 llama.cpp 忽略） | `~/.pi/agent/models.json`（只动这一个模型） |
-| B | `compaction.modelOverrides["<provider>/<模型>"] = {reserveTokens: 24000, keepRecentTokens: 20000}`：提早压缩、每次摘要更短，保证摘要能写完整 | `~/.pi/agent/settings.json` |
+| B | `compaction.modelOverrides["<provider>/<模型>"] = {reserveTokens, keepRecentTokens}`：提早压缩、每次摘要更短，保证摘要能写完整。数值按**该模型自己的窗口**算（网关可达就用网关回报的，否则用 `models.json`）：40960 → 12000/12000，131072 → 23592/20316，262144 → 47186/40632，524288 → 65536/81265；`--reserve`/`--keep`/`--sizing fixed` 可覆盖，超出窗口会被自动夹住（算法见 `verify/sizing.py`） | `~/.pi/agent/settings.json` |
 | C | **督导员扩展**：摘要调用强制 `thinkingLevel: "off"`（即使没配 compat 也生效的第二道锁）；仍撑破纸就**有界分半再合并**；还是写不完整就**取消这次压缩**而不是写残缺清单 | `~/.pi/agent/extensions/compaction-guard.ts` |
 
 不动：API key、默认 provider/model、其它 provider 与模型、`maxTokens` / `contextWindow`，以及 **Pi 本体任何一行代码**。

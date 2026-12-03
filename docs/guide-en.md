@@ -131,7 +131,9 @@ Success looks like this (if everything is already in place you get `nothing to d
 auto target (settings default): lan-ollama/qwen3:14b
 backup -> <your-checkout>/changes/backup/20261203-091701
 APPLY  models.json  : lan-ollama/qwen3:14b.compat.thinkingFormat = 'qwen-chat-template'
-APPLY  settings.json: compaction.modelOverrides['lan-ollama/qwen3:14b'] = {'reserveTokens': 24000, 'keepRecentTokens': 20000}
+sizing (auto):
+  lan-ollama/qwen3:14b    window 40960 from models.json -> reserveTokens 12000 keepRecentTokens 12000
+APPLY  settings.json: compaction.modelOverrides['lan-ollama/qwen3:14b'] = {'reserveTokens': 12000, 'keepRecentTokens': 12000}
 APPLY  extensions   : install <your-checkout>/extension/compaction-guard.ts -> ~/.pi/agent/extensions/compaction-guard.ts
 [3/4] extension -> ~/.pi/agent/extensions/compaction-guard.ts
 [4/4] done.
@@ -159,9 +161,9 @@ bash verify/selfcheck.sh
 You should now see:
 
 ```
-  lan-ollama/qwen3:14b            True      40960/-      8192   qwen-chat-template  {"reserveTokens":24000,…}  config set
+  lan-ollama/qwen3:14b            True      40960/-      8192   qwen-chat-template  {"reserveTokens":12000,…}  config set
   thinkingFormat : OK (qwen-chat-template)
-  compaction.modelOverrides[lan-ollama/qwen3:14b] = {"reserveTokens": 24000, "keepRecentTokens": 20000}
+  compaction.modelOverrides[lan-ollama/qwen3:14b] = {"reserveTokens": 12000, "keepRecentTokens": 12000}
   needing config: 0   config set: 1   guard extension: installed
   compaction-guard.ts
   ⚠ owns session_before_compact: compaction-guard.ts
@@ -245,7 +247,7 @@ which is exactly why `install.sh` does both.
 | Pi notifies `server rejected chat_template_kwargs; continuing without the body flag` | your server does not accept that parameter. Harmless: the guard drops it and continues; run `verify/probe_gateway.sh` to find the parameter your server does accept (§6b) |
 | The original error persists after `/reload` | ① re-run `bash verify/selfcheck.sh` and check those three lines; ② make sure you edited the `~/.pi/agent` of **this** machine (containers / remote hosts need their own install); ③ `pi --version` |
 | `selfcheck` reports **two** compaction-event owners | remove the redundant one (keep `compaction-guard.ts`, or keep the other and delete this one) |
-| You see `Original context retained` | the model could not finish even the split pieces: lower `keepRecentTokens` (e.g. `20000 → 12000`) and raise `reserveTokens` (e.g. `24000 → 32000`) for that model in `settings.json`, or ask for a bigger server window (§6c) |
+| You see `Original context retained` | the model could not finish even the split pieces: re-run `bash install.sh --targets '<p>/<m>' --reserve <bigger> --keep <smaller>` (the numbers live in `settings.json` → `compaction.modelOverrides`), or ask for a bigger server window (§6c) |
 | Pi prints an extension error at start-up and the original error returns | Pi's extension API changed after an upgrade. Run `bash verify/e2e_compaction.sh`; note that Pi falls back to stock compaction when an extension throws — i.e. the old behaviour, not a hang |
 | You want a quick A/B | `PI_COMPACTION_GUARD=0 pi …` (disables the guard for that one run); full log: `PI_COMPACTION_GUARD_VERBOSE=1 pi …` |
 | You want it all gone | §7 |
@@ -316,7 +318,7 @@ refusing to apply: server advertises only 131072
 
 Order matters: first make the server report the new window (`selfcheck` shows `server context=262144`), then write it into
 `models.json`. Declaring 262144 while the server only has 131072 gives you request overflow, not a longer session.
-(Recommended values at 256K: `reserveTokens 24576`, `keepRecentTokens 87568`; details in `verify/out/sizing-plan.md`.)
+(`install.sh` already sizes them from the window — 256K gives `reserveTokens 47186 / keepRecentTokens 40632`. `plan_for_window.py` prints the alternatives, e.g. the bounded-transcript policy `24576 / 87568`; details in `verify/out/sizing-plan.md`.)
 
 ### 6d Non-Qwen models
 
@@ -346,8 +348,8 @@ Changed (only these):
 
 1. `~/.pi/agent/models.json`: adds `compat.thinkingFormat` on **the model(s) you targeted** (with no arguments: your
    settings default model; with `--all-at-risk`: every reasoning model)
-2. `~/.pi/agent/settings.json`: adds `compaction.modelOverrides["<provider>/<model>"] = {reserveTokens: 24000, keepRecentTokens: 20000}`
-   for those same targets
+2. `~/.pi/agent/settings.json`: adds `compaction.modelOverrides["<provider>/<model>"] = {reserveTokens, keepRecentTokens}`
+   for those same targets, sized from each model's own window (`verify/sizing.py`; `--reserve`/`--keep` to override)
 3. New file: `~/.pi/agent/extensions/compaction-guard.ts` (one file, works on every model; restrict it with
    `PI_COMPACTION_GUARD_ONLY` if you want)
 

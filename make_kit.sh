@@ -28,6 +28,7 @@ copy verify/summarize_matrix.mjs
 copy verify/extension_handler_test.mjs
 copy verify/pi_paths.mjs
 copy verify/plan_for_window.py
+copy verify/sizing.py
 copy verify/out/sizing-plan.md
 copy verify/probe/compact-events.ts
 copy docs/solution.md

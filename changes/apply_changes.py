@@ -24,7 +24,12 @@ Choosing targets
   PROVIDER=p MODEL=m python3 changes/apply_changes.py        # single model (also --provider/--model-id)
   (no target flag)                                           # same as --auto
 
-Other flags:  --dry-run | --thinking-format <fmt|none> | --reserve N | --keep N
+Other flags:  --dry-run | --thinking-format <fmt|none> | --sizing auto|fixed
+              --reserve N | --keep N        (either one switches that number to a fixed value)
+
+Number sizing: unless you pass --reserve/--keep, reserveTokens/keepRecentTokens are computed
+from the window that model actually has (the server's answer if reachable, else what
+models.json declares) — see verify/sizing.py, 40960/131072/262144/524288 all get their own pair.
 See also: verify/targets.py (what is on this machine), verify/plan_for_window.py (numbers).
 """
 import json
@@ -45,6 +50,7 @@ EXT_DST = os.path.join(EXT_DIR, "compaction-guard.ts")
 
 sys.path.insert(0, os.path.join(ROOT, "verify"))
 import targets as T  # noqa: E402  (verify/targets.py)
+import sizing as S   # noqa: E402  (verify/sizing.py)
 
 dry = "--dry-run" in sys.argv
 
@@ -72,7 +78,9 @@ def pick_targets(rows, settings):
     if raw:
         wanted = [t.strip() for t in raw.split(",") if t.strip()]
     elif "--all-at-risk" in sys.argv:
-        wanted = [r["target"] for r in rows if T.needs_config(r)]
+        # the flag names the target set (every reasoning model); needs_change() decides no-ops,
+        # so re-running with --reserve/--keep re-sizes models that are already patched
+        wanted = [r["target"] for r in rows if r["reasoning"]]
     elif _flag("provider") or os.environ.get("PROVIDER") or _flag("model-id") or os.environ.get("MODEL"):
         p = _flag("provider", os.environ.get("PROVIDER", ""))
         m = _flag("model-id", os.environ.get("MODEL", ""))
@@ -119,9 +127,16 @@ def main():
     rows, settings = resolve_rows()
     chosen = pick_targets(rows, settings)
 
-    reserve = int(_flag("reserve", os.environ.get("RESERVE_TOKENS", 24000)))
-    keep = int(_flag("keep", os.environ.get("KEEP_RECENT_TOKENS", 20000)))
-    override = {"reserveTokens": reserve, "keepRecentTokens": keep}
+    ov_fixed = {}
+    for key, flag, env in (("reserveTokens", "reserve", "RESERVE_TOKENS"),
+                          ("keepRecentTokens", "keep", "KEEP_RECENT_TOKENS")):
+        v = _flag(flag, os.environ.get(env))
+        if v is not None:
+            ov_fixed[key] = int(v)
+    sizing_mode = (_flag("sizing") or os.environ.get("SIZING")
+                   or ("fixed" if len(ov_fixed) == 2 else "auto"))
+    if sizing_mode not in ("auto", "fixed"):
+        sys.exit(f"--sizing must be auto or fixed (got {sizing_mode!r})")
     fmt_cli = _flag("thinking-format") or os.environ.get("THINKING_FORMAT")
 
     models_cfg = json.load(open(MODELS))
@@ -133,15 +148,37 @@ def main():
     if not dry and ext_ok:
         ext_ok = open(EXT_DST).read() == open(EXT_SRC).read()
 
+    def sizing_for(r):
+        """(override, why) — auto derives from this model's own window."""
+        ov = {} if sizing_mode == "fixed" else dict(S.auto(*(S.window_for(r)[:1]), r.get("maxTokens")))
+        src = "explicit" if sizing_mode == "fixed" else f"window {S.window_for(r)[0]} from {S.window_for(r)[1]}"
+        ov.update(ov_fixed)                     # a single --reserve/--keep wins over the derived value
+        w = S.window_for(r)[0]
+        clamped = False
+        cap = max(1024, int(0.60 * w))
+        for k in list(ov):
+            if ov[k] > cap:
+                ov[k], clamped = cap, True
+        if ov["reserveTokens"] + ov["keepRecentTokens"] > 0.85 * w:
+            ov["keepRecentTokens"] = max(1024, int(0.85 * w - ov["reserveTokens"]))
+            clamped = True
+        if clamped:
+            src += f" (clamped to window {w})"
+        if sizing_mode == "fixed" and not ov_fixed:
+            ov = {"reserveTokens": 24000, "keepRecentTokens": 20000}   # --sizing fixed = the measured 128K pair
+            src = "fixed 128K pair (measured)"
+        return ov, src
+
     plan = []
     for r in chosen:
         fmt = fmt_cli if fmt_cli is not None else r["suggestFormat"]
-        plan.append((r, fmt if fmt != "none" else None))
+        ov, why = sizing_for(r)
+        plan.append((r, fmt if fmt != "none" else None, ov, why))
 
     def model_of(r):
         return next(m for m in models_cfg["providers"][r["provider"]]["models"] if m["id"] == r["model"])
 
-    def needs_change(r, fmt):
+    def needs_change(r, fmt, override):
         if fmt and not T.format_ok({**r, "thinkingFormat": (model_of(r).get("compat") or {}).get("thinkingFormat"),
                                     "chatTemplateKwargs": (model_of(r).get("compat") or {}).get("chatTemplateKwargs")}):
             return True
@@ -151,26 +188,25 @@ def main():
             return True
         return not ext_ok
 
-    work = [(r, fmt) for r, fmt in plan if needs_change(r, fmt)]
+    work = [x for x in plan if needs_change(*x[:3])]
     if not work:
         print("nothing to do: config and the extension are already in place for "
               + ", ".join(r["target"] for r in chosen))
         return
 
     print("targets: " + ", ".join(f"{r['target']} (reasoning={r['reasoning']}, "
-                                  f"window={r['contextWindow']}/{r['serverContext'] or '?'})" for r, _ in plan))
-
-    big = [r["target"] for r, _ in plan if (r["contextWindow"] or 0) >= 196608
-           and any(ov_table.get(r["target"], {}).get(k) != v for k, v in override.items())]
-    if big:
-        print("note: these targets have a window much larger than the 128K these defaults were measured on: "
-              + ", ".join(big))
-        print('      the defaults (reserveTokens 24000 / keepRecentTokens 20000) are safe but compact early;')
-        print("      for larger windows: python3 verify/plan_for_window.py   (or pass --reserve / --keep)")
+                                  f"window={r['contextWindow']}/{r['serverContext'] or '?'})" for r, *_ in plan))
+    print(f"sizing ({sizing_mode}):")
+    for r, fmt, ov, why in plan:
+        print(f"  {r['target']:<40} {why:<34} -> reserveTokens {ov['reserveTokens']} "
+              f"keepRecentTokens {ov['keepRecentTokens']}")
+        hint = S.guard_env_hint(S.window_for(r)[0], ov)
+        if hint:
+            print(f"  {'':<40} note: {hint}")
     if not dry:
         backup([p for p in (MODELS, SETTINGS) if os.path.exists(p)])
 
-    for r, fmt in plan:
+    for r, fmt, override, _why in plan:
         key = r["target"]
         if fmt:
             model = next(m for m in models_cfg["providers"][r["provider"]]["models"] if m["id"] == r["model"])
