@@ -183,6 +183,9 @@ def verdict(r):
         notes.append(f"gateway did not answer /v1/models ({str(r['probeError'])[:60]}) — window taken from models.json")
     if r["serverContext"] and r["contextWindow"] and int(r["serverContext"]) < int(r["contextWindow"]):
         notes.append(f"declared window {r['contextWindow']} > server {r['serverContext']} — lower it or fix models.json")
+    if r["serverContext"] and r["contextWindow"] and int(r["serverContext"]) > int(r["contextWindow"]):
+        notes.append(f"server advertises {r['serverContext']} > declared {r['contextWindow']} — this host now "
+                     f"serves a bigger model/window: re-run install.sh (it sizes from the server) and update models.json")
     if notes:
         return ("AT RISK" if not r["thinkingFormat"] and not r["modelOverride"] else "PARTIAL"), "; ".join(notes)
     return "config set", ("pi will not be asked to think for this model; the guard extension still forces "
@@ -248,6 +251,15 @@ def main():
           f"guard extension: {'installed' if ext else 'NOT installed'} (agent dir extensions/compaction-guard.ts)")
     if glob.get("reserveTokens") or glob.get("keepRecentTokens"):
         print(f"global compaction settings: {json.dumps({k: v for k, v in glob.items() if k != 'modelOverrides'})}")
+    # keys left behind when a host starts serving a different model
+    live = {r["target"] for r in rows}
+    stale = {k: v for k, v in (glob.get("modelOverrides") or {}).items() if k not in live}
+    if stale:
+        print("\nstale compaction.modelOverrides (no such model in models.json any more — that host now "
+              "serves something else):")
+        for k, v in sorted(stale.items()):
+            print(f"  {k:<44} {json.dumps(v)}")
+
     cmds = command_lines(rows)
     if cmds:
         print("\nnext: copy one of these (each line patches ONE model, numbers derived from "
@@ -259,6 +271,8 @@ def main():
         print(f"  all of them at once:  bash install.sh --targets '{','.join(risky)}'")
         print("  (or: bash install.sh --all-at-risk)")
         print("  then: /reload in every running pi session, and re-run: bash verify/selfcheck.sh")
+        if stale:
+            print("  drop those stale entries:  python3 changes/apply_changes.py --prune-stale")
         unconf = [r for r in rows if r["reasoning"] and not r["serverContext"]]
         if unconf:
             print("  confirm a window the server did not report:")
@@ -269,6 +283,8 @@ def main():
                       f"python3 -c \"import json,sys; [print(m['provider'],m['model']) for m in "
                       f"json.load(sys.stdin)['models'] if m['reasoning'] and not m['serverContext']]\"")
     else:
+        if stale:
+            print("  drop those stale entries:  python3 changes/apply_changes.py --prune-stale")
         print("next: nothing to install - every reasoning model here is already patched. "
               "Proof it holds on your server: PROVIDER=<p> MODEL=<m> bash verify/e2e_compaction.sh")
 

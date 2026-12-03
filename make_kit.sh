@@ -22,6 +22,7 @@ copy verify/targets.py
 copy verify/fixtures/models.json
 copy verify/fixtures/settings.json
 copy verify/out/targets-sample.md
+copy verify/out/e2e-live-strata.md
 copy verify/probe_gateway.sh
 copy verify/e2e_compaction.sh
 copy verify/summarize_matrix.mjs

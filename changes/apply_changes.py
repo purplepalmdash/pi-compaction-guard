@@ -25,7 +25,13 @@ Choosing targets
   (no target flag)                                           # same as --auto
 
 Other flags:  --dry-run | --thinking-format <fmt|none> | --sizing auto|fixed | --no-probe
+              --prune-stale    drop compaction.modelOverrides whose "provider/model" is no longer in
+                               models.json — a GPU host that started serving a different model leaves
+                               the old entry behind. Only with this flag; never by default.
               --reserve N | --keep N        (either one switches that number to a fixed value)
+              --chat-thinking follow|off    for thinkingFormat "chat-template": follow (default) sends
+                               enable_thinking per request (ordinary turns keep thinking, summaries do not);
+                               off sends false always, i.e. that model never thinks
 
 Number sizing: unless you pass --reserve/--keep, reserveTokens/keepRecentTokens are computed
 from the window that model actually has — the /v1/models answer if the gateway replies, else
@@ -121,6 +127,9 @@ def pick_targets(rows, settings):
 def backup(paths):
     stamp = time.strftime("%Y%m%d-%H%M%S")
     dest = os.path.join(HERE, "backup", stamp)
+    if dry:
+        print(f"backup (would copy to {dest} — skipped on --dry-run)")
+        return dest
     for p in paths:
         if os.path.exists(p):
             os.makedirs(dest, exist_ok=True)
@@ -136,7 +145,11 @@ def main():
     if not os.path.exists(MODELS):
         sys.exit(f"no models.json at {MODELS} (PI_AGENT_DIR=/path to override)")
     rows, settings = resolve_rows()
-    chosen = pick_targets(rows, settings)
+    if "--prune-stale" in sys.argv and not any(
+            a.startswith("--targets") or a in ("--auto", "--all-at-risk") for a in sys.argv):
+        chosen = []
+    else:
+        chosen = pick_targets(rows, settings)
 
     ov_fixed = {}
     for key, flag, env in (("reserveTokens", "reserve", "RESERVE_TOKENS"),
@@ -144,6 +157,9 @@ def main():
         v = _flag(flag, os.environ.get(env))
         if v is not None:
             ov_fixed[key] = int(v)
+    chat_thinking = _flag("chat-thinking") or os.environ.get("CHAT_THINKING") or "follow"
+    if chat_thinking not in ("follow", "off"):
+        sys.exit("--chat-thinking must be follow (default: thinking stays on for ordinary turns) or off")
     sizing_mode = (_flag("sizing") or os.environ.get("SIZING")
                    or ("fixed" if len(ov_fixed) == 2 else "auto"))
     if sizing_mode not in ("auto", "fixed"):
@@ -154,6 +170,26 @@ def main():
     settings_cfg = json.load(open(SETTINGS)) if os.path.exists(SETTINGS) else {}
     comp = settings_cfg.setdefault("compaction", {})
     ov_table = comp.setdefault("modelOverrides", {})
+
+    if "--prune-stale" in sys.argv:
+        live = {f"{p}/{m.get('id')}"
+                for p, prov in (models_cfg.get("providers") or {}).items()
+                for m in (prov.get("models") or [])}
+        stale = {k: v for k, v in ov_table.items() if k not in live}
+        if not stale:
+            print("prune-stale: nothing to drop — every compaction.modelOverrides key matches a model "
+                  "in models.json")
+            sys.exit(0)
+        backup([SETTINGS])
+        for k, v in sorted(stale.items()):
+            log(f"settings.json: remove compaction.modelOverrides[{k!r}] = {json.dumps(v)}")
+            if not dry:
+                del ov_table[k]
+        if not dry:
+            json.dump(settings_cfg, open(SETTINGS, "w"), indent=2, ensure_ascii=False)
+        print(f"prune-stale: {len(stale)} entr{'y' if len(stale) == 1 else 'ies'} removed "
+              f"({len(live)} models currently in models.json)")
+        sys.exit(0)
 
     ext_ok = os.path.exists(EXT_DST)
     if not dry and ext_ok:
@@ -234,9 +270,14 @@ def main():
                 log(f"models.json  : {key}.compat.thinkingFormat = {fmt!r}")
             if fmt == "chat-template" and not compat.get("chatTemplateKwargs"):
                 # pi serialises compat.chatTemplateKwargs for this format; empty = nothing sent.
-                compat["chatTemplateKwargs"] = {"enable_thinking": False}
-                log(f"models.json  : {key}.compat.chatTemplateKwargs = {{'enable_thinking': false}} "
-                    f"(required by thinkingFormat='chat-template'; confirm the key with verify/probe_gateway.sh)")
+                # $var "thinking.enabled" follows what pi decided for THIS request: ordinary turns keep
+                # thinking on, a request pi is not thinking on for (the summary call) gets an explicit
+                # enable_thinking:false. A static false would switch thinking off for the whole model.
+                kw = ({"enable_thinking": False} if chat_thinking == "off"
+                      else {"enable_thinking": {"$var": "thinking.enabled"}})
+                compat["chatTemplateKwargs"] = kw
+                log(f"models.json  : {key}.compat.chatTemplateKwargs = {json.dumps(kw)} "
+                    f"({'always off' if chat_thinking == 'off' else 'follows each request; summaries go out with it false'})")
         else:
             log(f"models.json  : {key} skipped compat.thinkingFormat "
                 f"(cloud/native API — the extension's options-level fix is enough)")

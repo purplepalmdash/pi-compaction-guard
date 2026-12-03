@@ -259,6 +259,7 @@ bash verify/probe_gateway.sh
 
 它只发几条很小的请求，打印这个网关认哪一种"关草稿"参数（provider 名用 `PROVIDER=…` 指定）。
 - 认 `chat_template_kwargs.enable_thinking`（llama.cpp 系常见）→ `install.sh` 选的那个格式就能用，不用改。
+- `chat-template` 这个参数的作用范围：`install.sh` 写的是 `{"enable_thinking": {"$var": "thinking.enabled"}}`——普通对话 Pi 照旧带思考（发 `true`），只有它本来就不思考的请求（也就是扩展发起的那次摘要）发 `false`。要让这个模型永远不思考，用 `--chat-thinking off`（写死 `false`）。
 - 认别的字段 → 用通用形式：`python3 changes/apply_changes.py --thinking-format chat-template`，
   然后自己在该模型的 `compat.chatTemplateKwargs` 里填它认的键名（例：`{"thinking": false}`）。
 - 什么都不认 → 配置那步无效，但扩展的"分半重试 + 写不完整就不打包"仍然能挡住那句报错。
@@ -290,6 +291,22 @@ refusing to apply: server advertises only 131072
 要手动指定就加 `--thinking-format <格式|none>`（`none` = 不动 `models.json`，只靠扩展）。
 
 ---
+
+### 6d 那台 GPU 换了模型
+
+provider 条目描述的是**模型**，不是机器：对方一换模型，`id`、窗口、`compaction.modelOverrides` 的键会同时变陈旧。
+扩展本身与模型无关（运行时才读模型），所以只需要处理配置：
+
+```bash
+bash verify/selfcheck.sh                    # 会指出 "this model id is NOT in the server's /v1/models list"
+                                            # 以及 "server advertises <更大> > declared …"
+curl -s http://<host>:<port>/v1/models | grep '"id"'    # 看网关真正提供哪些 id
+# 把 models.json 里的 id / contextWindow 改对，然后：
+bash install.sh --all-at-risk               # 按网关现在 advertised 的窗口重新算数值
+python3 changes/apply_changes.py --prune-stale          # 清掉已经不存在的那个模型的 override
+```
+
+`--prune-stale` 会先备份 `settings.json`、把要删的条目逐条打印，而且绝不会自动执行。
 
 ## 7. 卸载 / 回滚
 

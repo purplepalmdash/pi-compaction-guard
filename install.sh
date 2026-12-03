@@ -40,6 +40,9 @@ flags:
   --sizing auto|fixed          numbers from each model's window (auto), or the measured 128K pair
   --reserve N / --keep N       fix one of the two numbers instead of deriving it
   --no-probe                   do not ask the gateway /v1/models (size from models.json only)
+  --chat-thinking follow|off   chat-template's enable_thinking per request (default) or always false
+  --prune-stale                drop compaction.modelOverrides for models no longer in models.json
+                               (a host that now serves a different model); never done by default
 
 after installing:  /reload in every running pi session, then  bash verify/selfcheck.sh
 roll back:        python3 changes/revert_changes.py && rm "<agent dir>/extensions/compaction-guard.ts"

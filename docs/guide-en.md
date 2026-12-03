@@ -291,6 +291,9 @@ bash verify/probe_gateway.sh
 It sends a handful of tiny requests and reports which parameter your gateway actually honours.
 
 - Honours `chat_template_kwargs.enable_thinking` (typical llama.cpp) → `qwen-chat-template` or `chat-template` both work; keep what `install.sh` chose.
+- Scope of the flag with `chat-template`: `install.sh` writes `{"enable_thinking": {"$var": "thinking.enabled"}}`, so pi sends
+  `true` on ordinary turns (you keep reasoning) and `false` on requests it is not thinking on for — which is what the guard's
+  summarization call is. If you want that model to never reason, pass `--chat-thinking off` (writes a static `false`).
 - Honours a different field → `python3 changes/apply_changes.py --targets "<p>/<m>" --thinking-format chat-template`,
   then put the key your template understands into that model's `compat.chatTemplateKwargs` (e.g. `{"thinking": false}`).
 - Honours none of them → `--thinking-format none`: the config half is skipped, and the extension's
@@ -338,6 +341,23 @@ starting point, not a measurement — confirm with §6b, and override with
 `--thinking-format <value|none>` per run.
 
 ---
+
+### 6d That GPU host now serves a different model
+
+A provider entry describes a model, not a machine: when the host starts serving something else, the `id`, the window
+and the `compaction.modelOverrides` key all go stale at once. The extension itself is model-agnostic (it reads the
+model at runtime), so only config needs attention:
+
+```bash
+bash verify/selfcheck.sh                    # flags "this model id is NOT in the server's /v1/models list"
+                                            # and "server advertises <bigger> > declared …"
+curl -s http://<host>:<port>/v1/models | grep '"id"'    # the ids the server really serves
+# fix id / contextWindow in models.json, then:
+bash install.sh --all-at-risk               # re-derives reserve/keep from what the server advertises now
+python3 changes/apply_changes.py --prune-stale          # drop overrides for models that no longer exist
+```
+
+`--prune-stale` prints every entry it removes, backs up `settings.json` first, and is never run by default.
 
 ## 7. Uninstall / roll back
 
@@ -400,4 +420,4 @@ plus: the exact error line, what task you were doing, and roughly how long the s
 | `verify/e2e_compaction.sh` | isolated before/after experiment in a real Pi session |
 | `verify/summarize_matrix.mjs`, `verify/extension_handler_test.mjs`, `verify/pi_paths.mjs` | 2×2 matrix, handler unit tests, path resolution |
 | `verify/plan_for_window.py` | computes sizing for 128K / 256K / 512K |
-| `verify/out/*.md` | raw output of the experiments above (`targets-sample.md` comes from the offline fixture) |
+| `verify/out/*.md` | raw output of the experiments above: `targets-sample*.md` from the offline fixture, `e2e-live-strata.md` from a real llama.cpp-style gateway (256K, Pi 1.7.0) — the before/after transcript and the gateway's thinking-parameter matrix |

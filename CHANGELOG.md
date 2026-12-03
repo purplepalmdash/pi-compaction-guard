@@ -50,6 +50,14 @@ Made the fix machine-agnostic: nothing is named `arcb60` any more, and Pi versio
   model-not-found, and that model's window can never be verified) vs `gateway did not answer /v1/models (…)`.
   The `next:` block lists a `PROVIDER=… MODEL=… bash verify/probe_gateway.sh` line for each model whose window the
   server did not confirm, instead of selfcheck pointing at its own target.
+- `compat.chatTemplateKwargs` default is now `{enable_thinking: {$var: thinking.enabled}}`, not a static `false`.
+  Pi resolves `$var` per request (`resolveChatTemplateKwargValue`), so ordinary turns keep thinking and the
+  summarization call — where the guard removes `reasoning`/`reasoningEffort` — goes out with `enable_thinking: false`.
+  A static `false` would have switched reasoning off for the whole model. `--chat-thinking off` writes the static form.
+- **A GPU host that starts serving a different model** no longer leaves debris or a blind spot: the table flags
+  `this model id is NOT in the server's /v1/models list`, `server advertises <bigger> > declared …` (re-run
+  `install.sh`, it re-sizes from the server), and lists `stale compaction.modelOverrides` for keys that are gone from
+  `models.json`, with `python3 changes/apply_changes.py --prune-stale` to drop them (explicit flag, backed up).
 - `--all-at-risk` now means "every reasoning model": the flag picks the target set and the idempotency check decides
   no-ops, so re-running it with `--reserve` / `--keep` re-sizes models that are already patched.
 
