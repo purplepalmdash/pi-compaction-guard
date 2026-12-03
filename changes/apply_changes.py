@@ -24,12 +24,13 @@ Choosing targets
   PROVIDER=p MODEL=m python3 changes/apply_changes.py        # single model (also --provider/--model-id)
   (no target flag)                                           # same as --auto
 
-Other flags:  --dry-run | --thinking-format <fmt|none> | --sizing auto|fixed
+Other flags:  --dry-run | --thinking-format <fmt|none> | --sizing auto|fixed | --no-probe
               --reserve N | --keep N        (either one switches that number to a fixed value)
 
 Number sizing: unless you pass --reserve/--keep, reserveTokens/keepRecentTokens are computed
-from the window that model actually has (the server's answer if reachable, else what
-models.json declares) — see verify/sizing.py, 40960/131072/262144/524288 all get their own pair.
+from the window that model actually has — the /v1/models answer if the gateway replies, else
+what models.json declares (marked "(unconfirmed)" plus a note). See verify/sizing.py:
+40960/131072/262144/524288 each get their own pair. --no-probe skips the read-only probe.
 See also: verify/targets.py (what is on this machine), verify/plan_for_window.py (numbers).
 """
 import json
@@ -66,10 +67,17 @@ def log(msg):
     print(("DRY  " if dry else "APPLY") + "  " + msg)
 
 
+PROBE_ERRS = {}
+
+
 def resolve_rows():
-    """All models on this machine, as produced by verify/targets.py (no network probes
-    unless needed: probing is read-only and tolerant)."""
-    rows, settings, _errs = T.collect(do_probe=False)
+    """All models on this machine, as produced by verify/targets.py. The read-only
+    /v1/models probe runs so sizing can use the window the SERVER advertises instead of
+    what models.json claims; it is tolerant (an unreachable gateway just costs a timeout).
+    Skip it with --no-probe or PI_COMPACTION_GUARD_NO_PROBE=1."""
+    probe = not ("--no-probe" in sys.argv or os.environ.get("PI_COMPACTION_GUARD_NO_PROBE"))
+    rows, settings, errs = T.collect(do_probe=probe)
+    PROBE_ERRS.update(errs or {})
     return rows, settings
 
 
@@ -151,7 +159,10 @@ def main():
     def sizing_for(r):
         """(override, why) — auto derives from this model's own window."""
         ov = {} if sizing_mode == "fixed" else dict(S.auto(*(S.window_for(r)[:1]), r.get("maxTokens")))
-        src = "explicit" if sizing_mode == "fixed" else f"window {S.window_for(r)[0]} from {S.window_for(r)[1]}"
+        win, src = S.window_for(r)
+        src = "explicit" if sizing_mode == "fixed" else f"window {win} from {src}"
+        if sizing_mode != "fixed" and src.endswith("models.json") and not r.get("serverContext"):
+            src += " (unconfirmed)"
         ov.update(ov_fixed)                     # a single --reserve/--keep wins over the derived value
         w = S.window_for(r)[0]
         clamped = False
@@ -200,6 +211,10 @@ def main():
     for r, fmt, ov, why in plan:
         print(f"  {r['target']:<40} {why:<34} -> reserveTokens {ov['reserveTokens']} "
               f"keepRecentTokens {ov['keepRecentTokens']}")
+        err = PROBE_ERRS.get(r["baseUrl"] or "") if sizing_mode != "fixed" else None
+        if err and not r.get("serverContext"):
+            print(f"  {'':<40} note: {r['baseUrl']} did not answer /v1/models ({err[:60]});")
+            print(f"  {'':<40}       sized from the window models.json declares — confirm with verify/probe_gateway.sh")
         hint = S.guard_env_hint(S.window_for(r)[0], ov)
         if hint:
             print(f"  {'':<40} note: {hint}")

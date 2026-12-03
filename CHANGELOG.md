@@ -29,7 +29,10 @@ Made the fix machine-agnostic: nothing is named `arcb60` any more, and Pi versio
 - **`verify/sizing.py` — the budget is now derived from each model's own window** instead of one fixed 128K pair:
   `reserveTokens = clamp(0.180×window, 12000, 65536)`, `keepRecentTokens = clamp(0.155×window, 12000, 0.25×window)`
   → 40960: 12000/12000 · 131072: 23592/20316 (the measured 24000/20000) · 262144: 47186/40632 · 524288: 65536/81265.
-  The window is the server's answer if reachable, else what `models.json` declares. Values too big for the window are
+  The window is the server's `/v1/models` answer when the gateway replies (so a declared
+  512K that the server caps at 128K is sized from 128K), otherwise what `models.json` declares —
+  printed as `(unconfirmed)` with a note naming the failing baseUrl; `--no-probe` /
+  `PI_COMPACTION_GUARD_NO_PROBE=1` skips the probe. Values too big for the window are
   clamped with a `(clamped to window N)` note, `--reserve` / `--keep` override one side, `--sizing fixed` restores the
   measured 128K pair. It also prints the guard's `MAX_DEPTH` / `MAX_CALLS` when a window needs more splitting than
   the shipped defaults (≈1M and up).
