@@ -142,6 +142,9 @@ def main():
         return next(m for m in models_cfg["providers"][r["provider"]]["models"] if m["id"] == r["model"])
 
     def needs_change(r, fmt):
+        if fmt and not T.format_ok({**r, "thinkingFormat": (model_of(r).get("compat") or {}).get("thinkingFormat"),
+                                    "chatTemplateKwargs": (model_of(r).get("compat") or {}).get("chatTemplateKwargs")}):
+            return True
         if fmt and (model_of(r).get("compat") or {}).get("thinkingFormat") != fmt:
             return True
         if any(ov_table.get(r["target"], {}).get(k) != v for k, v in override.items()):
@@ -156,6 +159,14 @@ def main():
 
     print("targets: " + ", ".join(f"{r['target']} (reasoning={r['reasoning']}, "
                                   f"window={r['contextWindow']}/{r['serverContext'] or '?'})" for r, _ in plan))
+
+    big = [r["target"] for r, _ in plan if (r["contextWindow"] or 0) >= 196608
+           and any(ov_table.get(r["target"], {}).get(k) != v for k, v in override.items())]
+    if big:
+        print("note: these targets have a window much larger than the 128K these defaults were measured on: "
+              + ", ".join(big))
+        print('      the defaults (reserveTokens 24000 / keepRecentTokens 20000) are safe but compact early;')
+        print("      for larger windows: python3 verify/plan_for_window.py   (or pass --reserve / --keep)")
     if not dry:
         backup([p for p in (MODELS, SETTINGS) if os.path.exists(p)])
 
@@ -167,6 +178,11 @@ def main():
             if compat.get("thinkingFormat") != fmt:
                 compat["thinkingFormat"] = fmt
                 log(f"models.json  : {key}.compat.thinkingFormat = {fmt!r}")
+            if fmt == "chat-template" and not compat.get("chatTemplateKwargs"):
+                # pi serialises compat.chatTemplateKwargs for this format; empty = nothing sent.
+                compat["chatTemplateKwargs"] = {"enable_thinking": False}
+                log(f"models.json  : {key}.compat.chatTemplateKwargs = {{'enable_thinking': false}} "
+                    f"(required by thinkingFormat='chat-template'; confirm the key with verify/probe_gateway.sh)")
         else:
             log(f"models.json  : {key} skipped compat.thinkingFormat "
                 f"(cloud/native API — the extension's options-level fix is enough)")

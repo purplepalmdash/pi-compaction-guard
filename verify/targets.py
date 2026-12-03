@@ -115,6 +115,7 @@ def collect(do_probe=True):
                 "serverContext": srv.get("context"),
                 "serverOutput": srv.get("output"),
                 "thinkingFormat": compat.get("thinkingFormat"),
+                "chatTemplateKwargs": compat.get("chatTemplateKwargs") or {},
                 "suggestFormat": thinking_format(mid, prov, base),
                 "modelOverride": override_for(overrides, pname, mid)[0],
                 "modelOverrideKey": override_for(overrides, pname, mid)[1],
@@ -124,10 +125,23 @@ def collect(do_probe=True):
     return rows, settings, {k: v.get("_error") for k, v in probe_cache.items() if isinstance(v, dict) and v.get("_error")}
 
 
+def format_ok(r):
+    """Does this model's compat.thinkingFormat actually change what goes over the wire?
+
+    pi's "chat-template" format serialises compat.chatTemplateKwargs; with that record empty
+    (or missing) pi omits chat_template_kwargs entirely, so the setting is inert."""
+    fmt = r["thinkingFormat"]
+    if not fmt:
+        return False
+    if fmt == "chat-template" and not r.get("chatTemplateKwargs"):
+        return False
+    return True
+
+
 def needs_config(r):
     """A reasoning model whose config changes (compat.thinkingFormat + compaction.modelOverrides)
     are not both in place yet."""
-    return bool(r["reasoning"]) and (not r["thinkingFormat"] or not r["modelOverride"])
+    return bool(r["reasoning"]) and (not format_ok(r) or not r["modelOverride"])
 
 
 def verdict(r):
@@ -144,12 +158,16 @@ def verdict(r):
     notes = []
     if not r["thinkingFormat"]:
         notes.append(f"no compat.thinkingFormat (try {r['suggestFormat']!r}; confirm with verify/probe_gateway.sh)")
+    elif not format_ok(r):
+        notes.append("compat.thinkingFormat=\"chat-template\" but compat.chatTemplateKwargs is empty — "
+                     "pi sends nothing; add e.g. \"chatTemplateKwargs\": {\"enable_thinking\": false} "
+                     "or use the format your probe showed")
     if not r["modelOverride"]:
         notes.append("no compaction.modelOverrides")
     if r["serverContext"] and r["contextWindow"] and int(r["serverContext"]) < int(r["contextWindow"]):
         notes.append(f"declared window {r['contextWindow']} > server {r['serverContext']} — lower it or fix models.json")
     if notes:
-        return "AT RISK" if len(notes) == 2 else "PARTIAL", "; ".join(notes)
+        return ("AT RISK" if not r["thinkingFormat"] and not r["modelOverride"] else "PARTIAL"), "; ".join(notes)
     return "config set", ("pi will not be asked to think for this model; the guard extension still forces "
                           "thinking off and recovers oversized summaries")
 

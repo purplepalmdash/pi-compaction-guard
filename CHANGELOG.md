@@ -23,6 +23,11 @@ Made the fix machine-agnostic: nothing is named `arcb60` any more, and Pi versio
   verdict** — whether `core/compaction/compaction.js` still contains the thinking-inheritance line and whether the
   extension APIs / `modelOverrides` / `thinkingFormat` are present.
 - Handler test cases **F** (rejected body flag) and **G** (`PI_COMPACTION_GUARD_ONLY` scoping).
+- `compat.chatTemplateKwargs` handling: pi serialises that record for `thinkingFormat: "chat-template"`, and with it
+  empty it sends **nothing** — so `install.sh` now writes `chatTemplateKwargs: {enable_thinking: false}` alongside that
+  format, and `verify/targets.py` reports such a model as `PARTIAL` ("inert setting") instead of `config set`.
+- `install.sh` prints a sizing note when a target's window is far larger than the 128K these defaults were measured
+  on (e.g. 256K/512K hosts), pointing at `verify/plan_for_window.py` / `--reserve` / `--keep`.
 
 ### Changed
 - `verify/e2e_compaction.sh` works against any reasoning model (`PROVIDER=… MODEL=…`, otherwise your settings

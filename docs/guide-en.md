@@ -299,6 +299,9 @@ actually disables thinking depends on the server's chat template honouring that 
 
 ### 6c Your gateway serves a bigger window (e.g. 256K)
 
+`install.sh` notices this for you and prints a note when a target's window is much larger than the 128K these
+defaults were measured on. The defaults stay safe (they compact early); to size them properly:
+
 ```bash
 python3 verify/plan_for_window.py                 # suggestions only (read-only)
 python3 verify/plan_for_window.py --measure       # also re-time this gateway (optional)

@@ -253,7 +253,9 @@ bash verify/probe_gateway.sh
   然后自己在该模型的 `compat.chatTemplateKwargs` 里填它认的键名（例：`{"thinking": false}`）。
 - 什么都不认 → 配置那步无效，但扩展的"分半重试 + 写不完整就不打包"仍然能挡住那句报错。
 
-### 6c 服务端把窗口开到 256K
+### 6c 服务端把窗口开到 256K / 512K
+
+`install.sh` 会自己发现这件事：目标窗口比这些默认值实测的 128K 大很多时会打印一行提醒。默认值是安全的（只是提前打包、会话变短）；要按窗口配就：
 
 ```bash
 python3 verify/plan_for_window.py                 # 先看建议（只读）
