@@ -39,6 +39,12 @@ Made the fix machine-agnostic: nothing is named `arcb60` any more, and Pi versio
 - `verify/targets.py` previews the numbers in the AT RISK note (`install.sh would size it
   reserveTokens … keepRecentTokens … (window N from server|models.json)`), so the sizing can be reviewed
   before anything is written.
+- Guidance so a first-time user is never left guessing what to type: `bash install.sh --help` (all flags) and
+  `bash install.sh --list` (this machine's models + one copy-paste command per model). `verify/targets.py` and
+  therefore `verify/selfcheck.sh` now end with a `next:` block listing one `install.sh --targets '<p>/<m>'` command
+  per pending model with the numbers it would write, plus the `/reload` and re-check steps; `--commands` prints just
+  the commands. `verify/selfcheck.sh` closes with a `what to run next` section (and a `probe_gateway.sh` hint when a
+  window was taken from `models.json` instead of the server).
 - `--all-at-risk` now means "every reasoning model": the flag picks the target set and the idempotency check decides
   no-ops, so re-running it with `--reserve` / `--keep` re-sizes models that are already patched.
 

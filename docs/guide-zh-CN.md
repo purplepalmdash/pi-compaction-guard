@@ -99,7 +99,11 @@ bash verify/selfcheck.sh
 bash install.sh                  # 改你 settings 里的默认模型
 bash install.sh --all-at-risk    # …或者把上面列出的所有推理模型都改
 bash install.sh --targets "lan-ollama/qwen3:14b,lan-vllm/DeepSeek-R1-Q4"
+bash install.sh --list             # 列出本机每个模型 + 每个一条可直接粘贴的命令（旁边标注会写的数值）
+bash install.sh --help             # 所有参数（含 --dry-run / --thinking-format / --sizing）
 ```
+
+第 1 步的输出结尾就有一段 `next:`，每个有风险的模型一条命令——照抄一行即可；`install.sh --list` 和 `verify/targets.py --commands` 输出同样的内容。
 
 看到这些就代表成功（已经装过则显示 `nothing to do`）：
 
@@ -239,6 +243,7 @@ thinkingFormat=qwen-chat-template thinkingLevel=off    -> OK   (清单 2359 字�
 bash install.sh --all-at-risk                     # 你所有的推理模型
 bash install.sh --targets "ollama/qwen3:14b,gpu2/deepseek-r1"
 bash install.sh --provider ollama --model-id "qwen3:14b"
+bash install.sh --list                              # 这台机器该跑哪些命令，一个模型一行
 python3 verify/targets.py                         # 这台机器上有什么 + 判定
 PI_AGENT_DIR=/srv/pi/.pi/agent bash install.sh    # Pi 配置目录不在 ~/.pi/agent（容器、共用安装）
 ```

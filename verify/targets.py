@@ -178,6 +178,21 @@ def verdict(r):
                           "thinking off and recovers oversized summaries")
 
 
+def command_lines(rows):
+    """Ready-to-run install commands for the models on THIS machine, each annotated with
+    the numbers install.sh would derive for it. Copy-paste is the point."""
+    out = []
+    for r in rows:
+        if not needs_config(r):
+            continue
+        w, src = S.window_for(r)
+        ov = S.auto(w, r.get("maxTokens"))
+        out.append((f"bash install.sh --targets '{r['target']}'",
+                    f"window {w} ({src}) -> reserve {ov['reserveTokens']} keep {ov['keepRecentTokens']}, "
+                    f"thinkingFormat '{r['suggestFormat']}'"))
+    return out
+
+
 def main():
     args = sys.argv[1:]
     rows, settings, errs = collect(do_probe="--no-probe" not in args)
@@ -185,6 +200,9 @@ def main():
         rows = [r for r in rows if needs_config(r)]
     if "--ids" in args:
         print("\n".join(r["target"] for r in rows))
+        return
+    if "--commands" in args:
+        print("\n".join(c for c, _ in command_lines(rows)))
         return
     if "--json" in args:
         for r in rows:
@@ -219,9 +237,20 @@ def main():
           f"guard extension: {'installed' if ext else 'NOT installed'} (agent dir extensions/compaction-guard.ts)")
     if glob.get("reserveTokens") or glob.get("keepRecentTokens"):
         print(f"global compaction settings: {json.dumps({k: v for k, v in glob.items() if k != 'modelOverrides'})}")
-    if risky:
-        print("install for exactly those:\n"
-              f"  bash install.sh --targets '{','.join(risky)}'")
+    cmds = command_lines(rows)
+    if cmds:
+        print("\nnext: copy one of these (each line patches ONE model, numbers derived from "
+              "that model's own window):")
+        for cmd, note in cmds[:15]:
+            print(f"  {cmd:<56} # {note}")
+        if len(cmds) > 15:
+            print(f"  ... {len(cmds) - 15} more: python3 verify/targets.py --commands")
+        print(f"  all of them at once:  bash install.sh --targets '{','.join(risky)}'")
+        print("  (or: bash install.sh --all-at-risk)")
+        print("  then: /reload in every running pi session, and re-run: bash verify/selfcheck.sh")
+    else:
+        print("next: nothing to install - every reasoning model here is already patched. "
+              "Proof it holds on your server: PROVIDER=<p> MODEL=<m> bash verify/e2e_compaction.sh")
 
 
 if __name__ == "__main__":

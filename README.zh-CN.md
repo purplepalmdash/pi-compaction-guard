@@ -33,6 +33,15 @@ bash install.sh --provider ollama --model-id "qwen3:14b"
 PI_AGENT_DIR=/opt/pi/.pi/agent bash install.sh      # agent 目录不在 ~/.pi/agent
 ```
 
+不知道该选哪个？`bash install.sh --list` 会把这台机器上每个模型、当前判定、以及**一条可直接粘贴的命令**都列出来（命令会写什么数值也标在旁边）；`bash install.sh --help` 列出所有参数。`bash verify/selfcheck.sh` 结尾就是同一份计划：
+
+```
+next: copy one of these (each line patches ONE model, numbers derived from that model's own window):
+  bash install.sh --targets 'lan-ollama/qwen3:14b'   # window 40960 (models.json) -> reserve 12000 keep 12000, thinkingFormat 'qwen-chat-template'
+  all of them at once:  bash install.sh --targets 'lan-ollama/qwen3:14b,lan-vllm/DeepSeek-R1-Q4'
+  then: /reload in every running pi session, and re-run: bash verify/selfcheck.sh
+```
+
 全部撤销：
 
 ```bash

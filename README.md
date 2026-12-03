@@ -39,6 +39,17 @@ bash install.sh --provider ollama --model-id "qwen3:14b"
 PI_AGENT_DIR=/opt/pi/.pi/agent bash install.sh      # a non-default agent directory
 ```
 
+Don't know which one to pick? `bash install.sh --list` prints every model on the machine, its verdict, and one
+ready-to-run command per model with the numbers that command would write; `bash install.sh --help` lists every flag.
+`bash verify/selfcheck.sh` ends with the same plan:
+
+```
+next: copy one of these (each line patches ONE model, numbers derived from that model's own window):
+  bash install.sh --targets 'lan-ollama/qwen3:14b'   # window 40960 (models.json) -> reserve 12000 keep 12000, thinkingFormat 'qwen-chat-template'
+  all of them at once:  bash install.sh --targets 'lan-ollama/qwen3:14b,lan-vllm/DeepSeek-R1-Q4'
+  then: /reload in every running pi session, and re-run: bash verify/selfcheck.sh
+```
+
 Roll everything back:
 
 ```bash

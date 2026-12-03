@@ -19,6 +19,40 @@ AGENT="${PI_AGENT_DIR:-$HOME/.pi/agent}"
 DRY=0
 for a in "$@"; do [ "$a" = "--dry-run" ] && DRY=1; done
 
+usage() {
+  cat <<'TXT'
+usage: bash install.sh <target> [flags]        (idempotent; backs up first; changes nothing else)
+
+target — which models to patch:
+  --all-at-risk                  every reasoning model in models.json
+  --targets 'provider/model'     one model (comma-separate for several)
+  --provider <p> --model-id <m>  same thing, spelled differently
+  (nothing)                      your settings.json default model only
+
+discovery:
+  --list                         this machine's models, verdicts, and one copy-paste command each
+  --help                         this text
+Same information, read-only, plus pi-version and extension-conflict checks: bash verify/selfcheck.sh
+
+flags:
+  --dry-run                    show what would change, write nothing
+  --thinking-format <fmt|none> override the compat.thinkingFormat chosen from the model name
+  --sizing auto|fixed          numbers from each model's window (auto), or the measured 128K pair
+  --reserve N / --keep N       fix one of the two numbers instead of deriving it
+  --no-probe                   do not ask the gateway /v1/models (size from models.json only)
+
+after installing:  /reload in every running pi session, then  bash verify/selfcheck.sh
+roll back:        python3 changes/revert_changes.py && rm "<agent dir>/extensions/compaction-guard.ts"
+TXT
+}
+
+for a in "$@"; do
+  case "$a" in
+    --help|-h) usage; exit 0 ;;
+    --list) python3 verify/targets.py; exit 0 ;;
+  esac
+done
+
 echo "[1/4] models on this host (read-only)"
 python3 verify/targets.py || true
 

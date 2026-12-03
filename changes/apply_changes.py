@@ -103,6 +103,9 @@ def pick_targets(rows, settings):
                      "  python3 changes/apply_changes.py --all-at-risk")
         wanted = [f"{p}/{m}"]
         print(f"auto target (settings default): {wanted[0]}")
+        print("  (no target flag: ONLY the model above is patched. "
+              "--all-at-risk = every reasoning model here; --targets 'p/m' = pick any; "
+              "bash install.sh --help)")
 
     by_key = {r["target"]: r for r in rows}
     missing = [t for t in wanted if t not in by_key]

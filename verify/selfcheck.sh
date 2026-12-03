@@ -33,7 +33,11 @@ echo "agent dir   : $AGENT $([ -d "$AGENT" ] && echo '(exists)' || echo '(missin
 echo "checked for : $KEY  (from $TARGET_SRC)"
 
 echo "--- every model on this machine, and whether it needs the fix (verify/targets.py)"
-python3 verify/targets.py 2>&1 | sed 's/^/  /'
+TARGETS_OUT=$(python3 verify/targets.py 2>&1)
+printf '%s\n' "$TARGETS_OUT" | sed 's/^/  /'
+NEEDS=$(printf '%s\n' "$TARGETS_OUT" | sed -n 's/^needing config: \([0-9]*\).*/\1/p')
+EXT_OK=$(printf '%s\n' "$TARGETS_OUT" | grep -c 'guard extension: installed' || true)
+UNCONFIRMED=$(printf '%s\n' "$TARGETS_OUT" | grep -c 'window .* from models.json' || true)
 
 echo "--- target model: $KEY"
 python3 - "$AGENT" "${PROVIDER:-}" "${MODEL:-}" <<'PY'
@@ -140,6 +144,23 @@ for f in "$AGENT/npm/node_modules"/*/package.json; do
 done
 if [ -n "${PI_COMPACTION_GUARD_ONLY:-}" ]; then
   echo "  PI_COMPACTION_GUARD_ONLY=$PI_COMPACTION_GUARD_ONLY (the guard only acts on those models)"
+fi
+
+echo "--- what to run next (this machine)"
+if [ "${NEEDS:-0}" != "0" ] || [ "${EXT_OK:-0}" = "0" ]; then
+  echo "  1) copy one line from the \"next:\" block above (each patches ONE model with numbers sized for"
+  echo "     its own window), or do all of them:  bash install.sh --all-at-risk"
+  echo "     preview first: add --dry-run          pick the thinking flag: --thinking-format <fmt|none>"
+  echo "     all options:   bash install.sh --help"
+  echo "  2) /reload in every running pi session (or restart pi) — that loads the extension"
+  echo "  3) bash verify/selfcheck.sh again  ->  expecting: needing config: 0, guard extension: installed"
+else
+  echo "  nothing to install here. to prove the fix on your own server:"
+  echo "     PROVIDER=${PROVIDER:-<p>} MODEL=${MODEL:-<m>} bash verify/e2e_compaction.sh"
+fi
+if [ "${UNCONFIRMED:-0}" != "0" ]; then
+  echo "  windows taken from models.json above were not confirmed by the gateway; confirm them with:"
+  echo "     PROVIDER=${PROVIDER:-<p>} MODEL=${MODEL:-<m>} bash verify/probe_gateway.sh"
 fi
 
 if [ "${1:-}" = "--llm" ]; then

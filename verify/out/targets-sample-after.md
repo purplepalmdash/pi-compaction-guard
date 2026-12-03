@@ -17,3 +17,4 @@ lan-vllm/DeepSeek-R1-Q4                      True         163840/-   32768 deeps
 
 * = your settings default.
 needing config: 0   config set: 3   guard extension: installed (agent dir extensions/compaction-guard.ts)
+next: nothing to install - every reasoning model here is already patched. Proof it holds on your server: PROVIDER=<p> MODEL=<m> bash verify/e2e_compaction.sh

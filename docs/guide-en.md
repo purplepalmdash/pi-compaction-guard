@@ -123,7 +123,12 @@ install the extension, it is what protects you when a summary is too long (§0, 
 bash install.sh                  # your settings default model
 bash install.sh --all-at-risk    # …or every reasoning model listed above
 bash install.sh --targets "lan-ollama/qwen3:14b,lan-vllm/DeepSeek-R1-Q4"
+bash install.sh --list             # every model here + one ready-to-run command each (with the numbers)
+bash install.sh --help             # every flag, incl. --dry-run / --thinking-format / --sizing
 ```
+
+Step 1 already ended with a `next:` block listing one command per at-risk model — copy a line from there;
+`install.sh --list` and `verify/targets.py --commands` print the same thing.
 
 Success looks like this (if everything is already in place you get `nothing to do`):
 
@@ -268,6 +273,7 @@ arguments, take the model from `settings.json` (`defaultProvider` / `defaultMode
 bash install.sh --all-at-risk                     # every reasoning model you have
 bash install.sh --targets "ollama/qwen3:14b,gpu2/deepseek-r1"
 bash install.sh --provider ollama --model-id "qwen3:14b"
+bash install.sh --list                              # what to run, one line per model on this host
 python3 verify/targets.py                         # what is on this machine + verdicts
 PI_AGENT_DIR=/srv/pi/.pi/agent bash install.sh    # Pi config directory elsewhere (containers, shared installs)
 ```

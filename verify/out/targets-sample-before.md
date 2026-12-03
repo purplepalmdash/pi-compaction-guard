@@ -15,5 +15,11 @@ lan-vllm/DeepSeek-R1-Q4                      True         163840/-   32768 -    
 
 * = your settings default.
 needing config: 3   config set: 0   guard extension: NOT installed (agent dir extensions/compaction-guard.ts)
-install for exactly those:
-  bash install.sh --targets 'cloud-gateway/reasoner-pro,lan-ollama/qwen3:14b,lan-vllm/DeepSeek-R1-Q4'
+
+next: copy one of these (each line patches ONE model, numbers derived from that model's own window):
+  bash install.sh --targets 'cloud-gateway/reasoner-pro'   # window 200000 (models.json) -> reserve 36000 keep 31000, thinkingFormat 'chat-template'
+  bash install.sh --targets 'lan-ollama/qwen3:14b'         # window 40960 (models.json) -> reserve 12000 keep 12000, thinkingFormat 'qwen-chat-template'
+  bash install.sh --targets 'lan-vllm/DeepSeek-R1-Q4'      # window 163840 (models.json) -> reserve 29491 keep 25395, thinkingFormat 'deepseek'
+  all of them at once:  bash install.sh --targets 'cloud-gateway/reasoner-pro,lan-ollama/qwen3:14b,lan-vllm/DeepSeek-R1-Q4'
+  (or: bash install.sh --all-at-risk)
+  then: /reload in every running pi session, and re-run: bash verify/selfcheck.sh
