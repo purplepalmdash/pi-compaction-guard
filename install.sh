@@ -1,21 +1,47 @@
 #!/usr/bin/env bash
-# Install the compaction fix for arcb60/qwen3.8-flash-next-iq3_s on this host.
-# Idempotent: safe to re-run. Takes a timestamped backup before touching ~/.pi/agent.
-set -euo pipefail
+# Install the compaction fix for the models on THIS host.
+# Idempotent: safe to re-run. Takes a timestamped backup before touching the agent dir.
+#
+#   bash install.sh                        # target = your settings.json default model
+#   bash install.sh --all-at-risk          # every reasoning model in models.json
+#   bash install.sh --targets "p/m,p2/m2"  # explicit list
+#   bash install.sh --provider p --model-id m
+#   PI_AGENT_DIR=/other/.pi/agent bash install.sh
+#
+# Any other flag accepted by changes/apply_changes.py is passed through
+# (--dry-run, --thinking-format, --reserve, --keep). --dry-run also skips copying the extension.
+set -uo pipefail
 cd "$(dirname "$0")"
+AGENT="${PI_AGENT_DIR:-$HOME/.pi/agent}"
+DRY=0
+for a in "$@"; do [ "$a" = "--dry-run" ] && DRY=1; done
 
-echo "[1/3] config (models.json compat.thinkingFormat + settings.json compaction.modelOverrides)"
-python3 changes/apply_changes.py
+echo "[1/4] models on this host (read-only)"
+python3 verify/targets.py || true
 
-echo "[2/3] extension -> ~/.pi/agent/extensions/compaction-guard.ts"
-install -D -m 0644 extension/compaction-guard.ts "$HOME/.pi/agent/extensions/compaction-guard.ts"
+echo
+echo "[2/4] config (models.json compat.thinkingFormat + settings.json compaction.modelOverrides)"
+python3 changes/apply_changes.py "$@"
 
-echo "[3/3] done."
-cat <<'EOF'
-生效方式：
-  - 正在运行的 pi 会话里执行 /reload（或重启 pi）以加载扩展
-  - models.json / settings.json 的改动对新会话生效
-单次关闭守护：  PI_COMPACTION_GUARD=0 pi ...
-详细过程日志：  PI_COMPACTION_GUARD_VERBOSE=1 pi ...
-回滚：          python3 changes/revert_changes.py
+EXT="$AGENT/extensions/compaction-guard.ts"
+if [ "$DRY" = 1 ]; then
+  echo "[3/4] extension: would install extension/compaction-guard.ts -> $EXT (--dry-run: nothing written)"
+else
+  echo "[3/4] extension -> $EXT"
+  install -D -m 0644 extension/compaction-guard.ts "$EXT"
+fi
+
+echo "[4/4] done."
+cat <<EOF
+To take effect:
+  - in every running pi session:  /reload   (or restart pi) — that loads the extension
+  - models.json / settings.json changes apply to new sessions
+Optional knobs:
+  PI_COMPACTION_GUARD_ONLY="p/m,p2/m2"  guard only these models
+  PI_COMPACTION_GUARD=0                 one run without the guard (A/B)
+  PI_COMPACTION_GUARD_VERBOSE=1         log every summarization attempt
+Roll back:
+  python3 changes/revert_changes.py && rm "$AGENT/extensions/compaction-guard.ts"
+Check:
+  bash verify/selfcheck.sh
 EOF

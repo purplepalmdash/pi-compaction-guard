@@ -16,9 +16,16 @@ const { streamSimple: piAiStreamSimple } = await piImport("@earendil-works/pi-ai
 
 const { default: factory } = await import("../extension/compaction-guard.ts");
 
-const cfg = JSON.parse(fs.readFileSync(path.join(os.homedir(), ".pi/agent/models.json"), "utf8"));
-const provider = cfg.providers.arcb60;
-const entry = provider.models.find((m) => m.id === "qwen3.8-flash-next-iq3_s");
+const cfg = JSON.parse(fs.readFileSync(path.join(process.env.PI_AGENT_DIR || path.join(os.homedir(), ".pi/agent"), "models.json"), "utf8"));
+const PROVIDER = process.env.PROVIDER || "arcb60";
+const MODEL = process.env.MODEL || "qwen3.8-flash-next-iq3_s";
+const provider = cfg.providers[PROVIDER];
+if (!provider) {
+	console.error(`provider "${PROVIDER}" not in ~/.pi/agent/models.json — known: ${Object.keys(cfg.providers).join(", ")}`);
+	console.error("run:  PROVIDER=<name> MODEL=<id> node --experimental-strip-types verify/extension_handler_test.mjs");
+	process.exit(2);
+}
+const entry = provider.models.find((m) => m.id === MODEL) ?? provider.models[0];
 
 function makeModel({ thinkingFormat, maxTokens }) {
 	const compat = { ...(entry.compat ?? {}) };
@@ -28,7 +35,7 @@ function makeModel({ thinkingFormat, maxTokens }) {
 		id: entry.id,
 		name: entry.name,
 		api: provider.api,
-		provider: "arcb60",
+		provider: PROVIDER,
 		baseUrl: provider.baseUrl,
 		reasoning: true,
 		contextWindow: entry.contextWindow,
@@ -86,6 +93,7 @@ const preparation = {
 async function run(title, ctx) {
 	console.log(`\n=== ${title}`);
 	entries.length = 0;
+	sent.length = 0;
 	const res = await handler({ preparation, branchEntries: [], customInstructions: undefined, reason: "threshold", willRetry: false, signal: new AbortController().signal }, ctx);
 	for (const e of entries) {
 		console.log(`   -> appended ${e.type}: outcome=${e.data?.outcome} calls=${e.data?.calls} msg="${e.data?.message}"`);
@@ -133,3 +141,18 @@ await run("D: stub length-stops requests over 12k chars (expect split/merge chec
 // case E: provider error that is NOT an incomplete output -> no split tree, one call, cancel
 await run("E: stub provider error (expect exactly 1 call, then cancel — no split storm)",
 	makeCtx(makeModel({ thinkingFormat: "qwen-chat-template", maxTokens: 1200 }), () => ({ role: "assistant", content: [], stopReason: "error", errorMessage: "401 unauthorized", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } })));
+
+// case F: server rejects the chat_template_kwargs body parameter (cloud-style API)
+// -> guard must drop the flag, retry the same step once, and succeed with reasoning still removed
+const strictStub = (context, options) =>
+	options?.samplingParams?.chat_template_kwargs
+		? { role: "assistant", content: [], stopReason: "error", errorMessage: "400 Unrecognized request argument supplied: chat_template_kwargs", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } }
+		: okResponse;
+await run("F: stub rejects chat_template_kwargs (expect retry without the body flag, then checkpoint)",
+	makeCtx(makeModel({ thinkingFormat: "qwen-chat-template", maxTokens: 1200 }), strictStub));
+
+// case G: PI_COMPACTION_GUARD_ONLY scopes the guard to named models; others fall through to pi
+process.env.PI_COMPACTION_GUARD_ONLY = "somebody-else/some-model";
+await run("G: PI_COMPACTION_GUARD_ONLY set to another model (expect no call at all — pi does it itself)",
+	makeCtx(makeModel({ thinkingFormat: "qwen-chat-template", maxTokens: 1200 }), () => okResponse));
+delete process.env.PI_COMPACTION_GUARD_ONLY;

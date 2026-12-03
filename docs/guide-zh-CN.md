@@ -1,4 +1,4 @@
-# 交付指南（小白版）：让 Pi 在 `arcb60 / qwen3.8-flash-next-iq3_s` 上不再"自动压缩失败"
+# 交付指南（小白版）：让 Pi 不再"自动压缩失败"（任意 provider / 任意模型）
 
 > 适用症状：长会话里反复出现红色报错
 > `Auto-compaction failed: Summarization failed: generation hit the token cap and the summary is incomplete`
@@ -46,8 +46,9 @@
 ## 1. 准备
 
 需要：
-- 已经装好 Pi（`pi --version` 能出版本号，本文实测 1.7.0）
-- 这个模型已经能在 Pi 里用（能在 `~/.pi/agent/models.json` 里看到 `arcb60` 和 `qwen3.8-flash-next-iq3_s`）
+- 已经装好 Pi（`pi --version` 能出版本号；1.3.0 – 1.7.0 都测过，修法在 1.3.0 – 1.7.0 都适用）
+- 这个模型已经能在 Pi 里用（能在 `~/.pi/agent/models.json` 里看到，provider 叫什么随便：`ollama`、`vllm-lan`、`gpu2`、`arcb60`…）
+- 这个模型是**推理模型**（只有推理模型才会让 Pi 在写清单时打草稿）。`verify/selfcheck.sh` 会把你哪些模型是推理模型列出来
 - 能访问模型网关（同一个内网/同一个 key）
 - 有 `python3`（改配置用）；`node`（≥20）只有你想跑验证脚本时才需要
 
@@ -68,35 +69,49 @@ pwd                          # 记住这个路径，卸载时要回到这里
 bash verify/selfcheck.sh
 ```
 
-重点看这几行：
+重点看这几行（下面是例子，你看到的是你自己那套名字）：
 
 ```
-  model   compat : {}                                          ← 还没修，正常
-  >>> model.compat.thinkingFormat should be "qwen-chat-template": not set (install.sh will add it)
-  compaction.modelOverrides[arcb60/qwen3.8-flash-next-iq3_s] = not set (install.sh will add it)
-  qwen3.8-flash-next-iq3_s: server context=131072  output=131064
+--- every model on this machine, and whether it needs the fix (verify/targets.py)
+  lan-ollama/qwen3:14b            True      40960/-      8192   -                AT RISK  *
+    → no compat.thinkingFormat (try 'qwen-chat-template'; …); no compaction.modelOverrides
+  lan-ollama/nomic-embed-text     False      2048/-       512   -                not affected
+  * = your settings default. at risk: 1
+
+--- target model: lan-ollama/qwen3:14b
+  thinkingFormat : not set — install.sh picks a format from the model name; …
+  compaction.modelOverrides[lan-ollama/qwen3:14b] = not set (install.sh will add it)
+
+--- pi internals (does THIS pi version have the bug, and the APIs the extension needs?)
+  inherits the session thinking level when summarizing: YES -> compaction can hit the token cap; the guard is needed
 ```
 
-- 自检脚本的标签是英文的（内容与 `docs/guide-en.md` 一致），看数值就行。
-如果打印 `provider 'arcb60' not found` 或 `model '…' is not under provider …` → 跳到 **第 6a 节（换模型名/换网关）**，先别继续。
-- 最后一行的 `server context=` 就是网关的真实窗口，后面调参数要用。
+- `AT RISK` 的意思是"这是推理模型、还没打补丁"，正是你期望看到的；`*` 标的是 Pi 默认在用的模型，也就是不带参数时 `install.sh` 要改的那个。
+- `not affected` 表示那个模型不是推理模型，本来就不会出这个故障。
+- 自检脚本标签是英文的（内容与 `docs/guide-en.md` 一致），看数值就行。
+- `pi internals` 那段是对**你这台机器**的 Pi 下结论：如果它说 `no (this pi already has …)`，说明你这个版本已经有上游修复，但扩展仍然值得装（它管的是"清单太长写不完"那一段）。
 
 ### 第 2 步：安装（可重复执行，不会重复叠加）
 
 ```bash
-bash install.sh
+bash install.sh                  # 改你 settings 里的默认模型
+bash install.sh --all-at-risk    # …或者把上面列出的所有推理模型都改
+bash install.sh --targets "lan-ollama/qwen3:14b,lan-vllm/DeepSeek-R1-Q4"
 ```
 
-看到这些就代表成功（`APPLY` 三行；已经装过则显示 `nothing to do`）：
+看到这些就代表成功（已经装过则显示 `nothing to do`）：
 
 ```
-[1/3] config (models.json compat.thinkingFormat + settings.json compaction.modelOverrides)
+[1/4] models on this host (read-only)
+…
+[2/4] config (models.json compat.thinkingFormat + settings.json compaction.modelOverrides)
+auto target (settings default): lan-ollama/qwen3:14b
 backup -> <你的目录>/changes/backup/20261203-091034
-APPLY  models.json  : arcb60/qwen3.8-flash-next-iq3_s.compat.thinkingFormat = 'qwen-chat-template'
-APPLY  settings.json: compaction.modelOverrides['arcb60/qwen3.8-flash-next-iq3_s'] = {'reserveTokens': 24000, 'keepRecentTokens': 20000}
+APPLY  models.json  : lan-ollama/qwen3:14b.compat.thinkingFormat = 'qwen-chat-template'
+APPLY  settings.json: compaction.modelOverrides['lan-ollama/qwen3:14b'] = {'reserveTokens': 24000, 'keepRecentTokens': 20000}
 APPLY  extensions   : install <你的目录>/extension/compaction-guard.ts -> ~/.pi/agent/extensions/compaction-guard.ts
-
-done. Restart running pi sessions (or /reload) to pick up the extension.
+[3/4] extension -> ~/.pi/agent/extensions/compaction-guard.ts
+[4/4] done.
 ```
 
 **`backup -> …` 那一行请截图/记下来**，那是你改动前的原始配置，随时能一键还原（第 7 节）。
@@ -120,12 +135,16 @@ bash verify/selfcheck.sh
 这时应该看到：
 
 ```
-  model   compat : {"thinkingFormat": "qwen-chat-template"}
-  >>> model.compat.thinkingFormat should be "qwen-chat-template": OK
-  compaction.modelOverrides[arcb60/qwen3.8-flash-next-iq3_s] = {"reserveTokens": 24000, "keepRecentTokens": 20000}
+  lan-ollama/qwen3:14b            True      40960/-      8192   qwen-chat-template  {"reserveTokens":24000,…}  config set
+  thinkingFormat : OK (qwen-chat-template)
+  compaction.modelOverrides[lan-ollama/qwen3:14b] = {"reserveTokens": 24000, "keepRecentTokens": 20000}
+  needing config: 0   config set: 1   guard extension: installed
   compaction-guard.ts
   ⚠ owns session_before_compact: compaction-guard.ts
 ```
+
+判定列就是配置那半的进度条：`AT RISK` → `PARTIAL` → `config set`。扩展是另一行（`guard extension: installed`）——
+它负责"就算没人打草稿，清单太长写不完"那一段兜底。
 
 最后一行的 `⚠` **不是错误**，是在提醒你：**接管"压缩事件"的扩展只能有一个**。
 如果你之前装过 `pi-safe-compact` 之类的同类扩展，**只保留一个**（两个都装会各做一次摘要，时间和费用翻倍，结果不可预期）。
@@ -153,8 +172,11 @@ bash verify/selfcheck.sh
 这个实验**不碰你的正式配置**：它在临时目录里造一个"小号 Pi"，故意把窗口和输出缩到很小放大症状，跑同一个任务两遍。
 
 ```bash
-bash verify/e2e_compaction.sh
+bash verify/e2e_compaction.sh                       # 用 settings 里的默认模型
+PROVIDER=ollama MODEL="qwen3:14b" bash verify/e2e_compaction.sh   # 换任何一个推理模型都行
 ```
+
+（它把你的 `models.json` 拷到 `/tmp/pi-e2e-agent`，provider 改名为 `<原名>-tiny`，并缩小窗口。如果你选的不是推理模型，脚本会直接告诉你跑不了——那个模型上不会出这个故障。）
 
 对照结果（我这台机器的实测）：
 
@@ -191,7 +213,9 @@ thinkingFormat=qwen-chat-template thinkingLevel=off    -> OK   (清单 2359 字�
 
 | 现象 | 怎么办 |
 |---|---|
-| `install.sh` 说 `model arcb60/… not found in models.json` | 你的 provider/模型名不一样 → 见第 6 节 |
+| `install.sh` / `apply_changes.py` 说 `not found in …: <名字>/<模型>` | 它会把你机器上真实的 provider/模型名列出来，挑一个：`bash install.sh --targets "<名字>/<模型>"`（或 `--all-at-risk`）→ 第 6a 节 |
+| selfcheck 某行写 `not affected` | 正常：那不是推理模型，本来就不会打草稿。用 `python3 verify/targets.py` 找到你真正在用的推理模型 |
+| Pi 提示 `server rejected chat_template_kwargs; continuing without the body flag` | 你的服务器不认这个参数。不影响使用：守护会自动丢掉它继续；想找到你服务器认的参数就跑 `verify/probe_gateway.sh`（第 6b 节） |
 | `/reload` 后还是报原错误 | ① `bash verify/selfcheck.sh` 看三行是否都 OK；② 确认你改的是**当前这台机器**的 `~/.pi/agent`（容器/远程机器要各装一次）；③ `pi --version` 是否 1.7.x |
 | selfcheck 里出现两行 `⚠ owns session_before_compact` | 删掉多余的同类扩展（保留 `compaction-guard.ts`，或保留另一个但删这个） |
 | 看到 `Original context retained` | 说明模型连分半后的小块都写不完：把 `settings.json` 里该模型的 `keepRecentTokens` 调小（例：`20000 → 12000`）、`reserveTokens` 调大（例：`24000 → 32000`），或让服务端开更大窗口（第 6 节末） |
@@ -205,14 +229,17 @@ thinkingFormat=qwen-chat-template thinkingLevel=off    -> OK   (清单 2359 字�
 
 ### 6a 模型名不同（最常见）
 
-只改两条，用环境变量覆盖即可（`install.sh` 会把它们传进去）：
+不需要改名字：`selfcheck.sh` 和 `install.sh` 读的是**你自己**的 `~/.pi/agent/models.json`，不带参数时取 `settings.json` 里的 `defaultProvider` / `defaultModel`。
 
 ```bash
-PROVIDER=你的provider名 MODEL=你的模型id bash install.sh
-bash verify/selfcheck.sh                     # 同样带上：PROVIDER=… MODEL=… bash verify/selfcheck.sh
+bash install.sh --all-at-risk                     # 你所有的推理模型
+bash install.sh --targets "ollama/qwen3:14b,gpu2/deepseek-r1"
+bash install.sh --provider ollama --model-id "qwen3:14b"
+python3 verify/targets.py                         # 这台机器上有什么 + 判定
+PI_AGENT_DIR=/srv/pi/.pi/agent bash install.sh    # Pi 配置目录不在 ~/.pi/agent（容器、共用安装）
 ```
 
-或直接写全：`python3 changes/apply_changes.py --provider 你的provider名 --model-id 你的模型id`
+同一个 `PI_AGENT_DIR` / `PROVIDER` / `MODEL` 环境变量对 `verify/selfcheck.sh`、`verify/targets.py`、`verify/plan_for_window.py`、`verify/e2e_compaction.sh` 都有效。
 
 ### 6b 不确定这个网关能不能"关草稿"（换网关 / 换模型后必查）
 
@@ -220,8 +247,8 @@ bash verify/selfcheck.sh                     # 同样带上：PROVIDER=… MODEL
 bash verify/probe_gateway.sh
 ```
 
-它只发几条很小的请求，打印这个网关认哪一种"关草稿"参数。
-- 认 `chat_template_kwargs.enable_thinking`（llama.cpp 系常见）→ 用默认 `qwen-chat-template`，什么都不用改。
+它只发几条很小的请求，打印这个网关认哪一种"关草稿"参数（provider 名用 `PROVIDER=…` 指定）。
+- 认 `chat_template_kwargs.enable_thinking`（llama.cpp 系常见）→ `install.sh` 选的那个格式就能用，不用改。
 - 认别的字段 → 用通用形式：`python3 changes/apply_changes.py --thinking-format chat-template`，
   然后自己在该模型的 `compat.chatTemplateKwargs` 里填它认的键名（例：`{"thinking": false}`）。
 - 什么都不认 → 配置那步无效，但扩展的"分半重试 + 写不完整就不打包"仍然能挡住那句报错。
@@ -246,10 +273,9 @@ refusing to apply: server advertises only 131072
 
 ### 6d 换非 Qwen 系模型
 
-`qwen-chat-template` 发的是 `chat_template_kwargs: {enable_thinking: …}`，
-这个**键名**是 Qwen 模板的。别的模型族把 `thinkingFormat` 换成对应值
-（`chat-template` 通用、`deepseek`、`zai`、`together`、`openrouter`、`string-thinking`、`baseten`）。
-判断方法还是 6b 的探测。
+`install.sh` 会按模型名猜格式（`qwen*` → `qwen-chat-template`，`deepseek*` → `deepseek`，`glm*` → `zai`，
+其它自托管 → `chat-template`），已知云 API 则跳过这步。猜的只是起点，没量过就不算数——用 6b 探测确认；
+要手动指定就加 `--thinking-format <格式|none>`（`none` = 不动 `models.json`，只靠扩展）。
 
 ---
 
@@ -261,6 +287,9 @@ python3 changes/revert_changes.py      # 用备份还原 models.json + settings.
 rm ~/.pi/agent/extensions/compaction-guard.ts   # 扩展不会被脚本自动删除（防止误删别的东西）
 ```
 
+（Pi 配置目录不在默认位置时：`PI_AGENT_DIR=/srv/pi/.pi/agent python3 changes/revert_changes.py`。）
+然后 `/reload`。`changes/backup/` 里是你原始的 `models.json` / `settings.json`，任何时候都能再还原。
+
 然后 `/reload`。`changes/backup/` 里是你原始的 `models.json` / `settings.json`，任何时候都能再还原。
 
 ---
@@ -269,11 +298,11 @@ rm ~/.pi/agent/extensions/compaction-guard.ts   # 扩展不会被脚本自动删
 
 会动（只这些）：
 
-1. `~/.pi/agent/models.json`：`providers.<你的provider>.models[<该模型>]` 里加一个 `compat.thinkingFormat`
-2. `~/.pi/agent/settings.json`：加 `compaction.modelOverrides["<provider>/<模型>"] = {reserveTokens: 24000, keepRecentTokens: 20000}`
-3. 新增一个文件：`~/.pi/agent/extensions/compaction-guard.ts`
+1. `~/.pi/agent/models.json`：在**你指定的那些模型**（不带参数时就是 settings 默认模型；`--all-at-risk` 时是所有推理模型）里加一个 `compat.thinkingFormat`
+2. `~/.pi/agent/settings.json`：给同一批模型加 `compaction.modelOverrides["<provider>/<模型>"] = {reserveTokens: 24000, keepRecentTokens: 20000}`
+3. 新增一个文件：`~/.pi/agent/extensions/compaction-guard.ts`（一个文件对所有模型生效；只想保护部分模型就用 `PI_COMPACTION_GUARD_ONLY`）
 
-不会动：API key、默认 provider/model、其它 provider 或其它模型、`maxTokens`/`contextWindow`（除非你自己跑 6c）、Pi 安装本体的任何一行代码。
+不会动：API key、默认 provider/model、你没指定的模型、`maxTokens`/`contextWindow`（除非你自己跑 6c）、Pi 安装本体的任何一行代码。
 
 ---
 
@@ -293,12 +322,13 @@ pi --version
 | 文件 | 作用 | 必需？ |
 |---|---|---|
 | `开始这里.md` | 本文 | — |
-| `开始这里-打印版.pdf` | 本文的 A4 打印版（7 页，贴到工位/打印给同事） | 可选 |
-| `install.sh` | 一键安装（幂等） | ✅ |
-| `changes/apply_changes.py` | 改配置（幂等，支持 `--provider/--model-id/--thinking-format`） | ✅ |
+| `开始这里-打印版.pdf` | 本文的 A4 打印版（9 页，贴到工位/打印给同事） | 可选 |
+| `install.sh` | 一键安装（幂等；`--all-at-risk` / `--targets` / `--provider`） | ✅ |
+| `changes/apply_changes.py` | 改配置（幂等，支持 `--auto/--all-at-risk/--targets/--thinking-format/--reserve/--keep`） | ✅ |
 | `changes/revert_changes.py`、`changes/backup/` | 回滚与原始备份 | ✅ |
 | `extension/compaction-guard.ts` | 督导员扩展（真正挡住报错的部分） | ✅ |
 | `verify/selfcheck.sh` | 只读自检（求助时贴它） | 强烈建议 |
+| `verify/targets.py`（+ `verify/fixtures/`） | 列出你这台机器上所有模型并判定哪些需要修（样例输出：`verify/out/targets-sample.md`） | 强烈建议 |
 | `verify/probe_gateway.sh` | 探测网关支持哪种"关草稿"参数 | 换网关时用 |
 | `verify/e2e_compaction.sh`、`verify/summarize_matrix.mjs`、`verify/extension_handler_test.mjs`、`verify/pi_paths.mjs`、`verify/probe/` | 复现与验证 | 可选 |
 | `verify/plan_for_window.py` | 换窗口时算参数（结果存 `verify/out/sizing-plan.md`） | 扩窗口时用 |

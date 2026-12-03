@@ -1,13 +1,15 @@
 /**
  * compaction-guard — keeps auto-compaction from destroying a session.
  *
- * Scope: models whose gateway cannot be told to stop "thinking" (see
- * `docs/solution.md`). Two failures are fixed here and
- * nothing else is redesigned:
+ * Scope: any provider / model id — nothing here is specific to one gateway name.
+ * It was developed against a llama.cpp-served model (see `docs/solution.md`) and
+ * the same code path is present in pi 1.3.0 … 1.7.0. Two failures are fixed here
+ * and nothing else is redesigned:
  *
  *   1. The summarization request must not ask for reasoning.
- *      Pi 1.7.0 inherits the session thinking level for summaries, and on this
- *      gateway reasoning + answer share one output budget, so the summary stops
+ *      pi inherits the session thinking level for summaries (verified identical in
+ *      1.3.0–1.7.0), and on reasoning gateways reasoning + answer share one
+ *      output budget, so the summary stops
  *      with stopReason "length" (upstream earendil-works/pi#11207, proposal 1).
  *      → pi's own summarizer and prompt are used, with thinkingLevel forced to
  *        "off", plus an explicit body override as a second lock.
@@ -30,7 +32,12 @@
  * Env: PI_COMPACTION_GUARD_MAX_OUTPUT (output cap, default model.maxTokens, ≤65536),
  *      PI_COMPACTION_GUARD_MAX_INPUT_TOKENS (read per request, default 96000),
  *      PI_COMPACTION_GUARD_MAX_CALLS (default 12), PI_COMPACTION_GUARD_MAX_DEPTH (default 3),
- *      PI_COMPACTION_GUARD_MAX_VERBATIM_CHARS (default 20000), PI_COMPACTION_GUARD_VERBOSE=1
+ *      PI_COMPACTION_GUARD_MAX_VERBATIM_CHARS (default 20000), PI_COMPACTION_GUARD_VERBOSE=1,
+ *      PI_COMPACTION_GUARD_ONLY="provider/model,other" (guard only these models; default all),
+ *      PI_COMPACTION_GUARD_THINKING_OFF=chat_template_kwargs|none
+ *        (default: auto — send the body flag to self-hosted OpenAI-compatible servers,
+ *         skip it for known cloud APIs; if a server rejects the parameter it is
+ *         dropped automatically for the rest of the run)
  *
  * Do not also install pi-safe-compact: pi runs every session_before_compact
  * handler and keeps the last result, so both would summarize on each compaction.
@@ -39,7 +46,7 @@
 import { convertToLlm, generateSummaryWithUsage, serializeConversation } from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-type AnyModel = { id: string; provider?: string; api?: string; reasoning?: boolean; contextWindow?: number; maxTokens?: number };
+type AnyModel = { id: string; provider?: string; api?: string; baseUrl?: string; reasoning?: boolean; contextWindow?: number; maxTokens?: number };
 type Usage = { input?: number; output?: number; reasoning?: number; cacheRead?: number; cacheWrite?: number };
 type Attempt = { step: string; depth: number; maxTokens: number; messages: number; chars: number; stopReason?: string; output?: number; reasoning?: number; error?: string; truncatable?: boolean };
 
@@ -54,6 +61,37 @@ const estTok = (text: string) => Math.ceil(text.length / 4);
 
 /** Second lock: works even if models.json has no compat.thinkingFormat. */
 const THINKING_OFF = { chat_template_kwargs: { enable_thinking: false } };
+
+/** Cloud APIs reject unknown request parameters, so never send the body flag there. */
+const CLOUD_BASE = /(api\.openai\.com|azure\.openai|openai\.azure|api\.anthropic\.com|generativelanguage\.google\.com|api\.groq\.com|x\.ai|api\.mistral\.ai|openrouter\.ai)/i;
+let dropBodyFlag = false; // set when the server rejects chat_template_kwargs
+
+/** Should this model get `chat_template_kwargs.enable_thinking:false` in the body? */
+function useBodyThinkingOff(model: AnyModel): boolean {
+	if (dropBodyFlag) return false;
+	const pref = (process.env.PI_COMPACTION_GUARD_THINKING_OFF ?? "").trim();
+	if (pref === "none") return false;
+	if (pref === "chat_template_kwargs") return true;
+	const base = String(model.baseUrl ?? "");
+	return !!base && !CLOUD_BASE.test(base);
+}
+
+/** A server that does not know the parameter: answer once more without it. */
+const isBadRequest = (msg: string) =>
+	/unrecognized|unknown (request )?parameter|unexpected (keyword|argument)|extra inputs|not (a )?supported|invalid (parameter|argument|request)|unexpected kwarg/i.test(msg);
+
+/** Optional scoping: guard only the models the user names (provider/model or bare id). */
+function scoped(model: AnyModel): boolean {
+	const only = (process.env.PI_COMPACTION_GUARD_ONLY ?? "").trim();
+	if (!only) return true;
+	const id = String(model.id ?? "");
+	const key = `${String(model.provider ?? "")}/${id}`;
+	return only
+		.split(",")
+		.map((s) => s.trim())
+		.filter(Boolean)
+		.some((w) => w === key || w === id);
+}
 
 /** Output budget for one summary call. Reasoning is excluded, so this is answer tokens. */
 function outputBudget(model: AnyModel): number {
@@ -139,6 +177,8 @@ export default function (pi: ExtensionAPI) {
 		const preparation = event?.preparation;
 		const model: AnyModel | undefined = ctx?.model;
 		if (!preparation || !model) return undefined;
+		if (!scoped(model)) return undefined; // named in PI_COMPACTION_GUARD_ONLY? not this one
+		dropBodyFlag = false; // fresh decision per compaction
 
 		const signal: AbortSignal | undefined = event.signal;
 		const attempts: Attempt[] = [];
@@ -160,7 +200,9 @@ export default function (pi: ExtensionAPI) {
 			const opts: any = { ...options };
 			delete opts.reasoning;
 			delete opts.reasoningEffort;
-			opts.samplingParams = { ...(options?.samplingParams ?? {}), ...THINKING_OFF };
+			if (useBodyThinkingOff(m)) {
+				opts.samplingParams = { ...(options?.samplingParams ?? {}), ...THINKING_OFF };
+			}
 			if (process.env.PI_COMPACTION_GUARD_MAX_OUTPUT) opts.maxTokens = out;
 			return ctx.modelRegistry.streamSimple(m, context, opts);
 		};
@@ -209,6 +251,15 @@ export default function (pi: ExtensionAPI) {
 				}
 			} catch (error) {
 				attempt.error = error instanceof Error ? error.message : String(error);
+				// A server that does not know chat_template_kwargs: drop the body flag and
+				// try this same step once more (removing `reasoning` from options is enough
+				// on its own for most providers).
+				if (useBodyThinkingOff(model) && isBadRequest(attempt.error)) {
+					dropBodyFlag = true;
+					attempt.error += " → body thinking flag rejected by server, retried without it";
+					notify("compaction-guard: server rejected chat_template_kwargs; continuing without the body flag", "warning");
+					return summarize(messages, step, depth, previousSummary);
+				}
 				// Only an incomplete/oversized answer may be retried smaller; an auth or
 				// network error must not burn a whole split tree.
 				if (/token cap|length|incomplete|overflow|too long|context/i.test(attempt.error)) attempt.truncatable = true;
@@ -294,7 +345,8 @@ export default function (pi: ExtensionAPI) {
 				outputTokens: out,
 				inputBudgetTokens: inBudget,
 				calls: attempts.length,
-				splitMerge: attempts.length > 1,
+				splitMerge: attempts.some((a) => a.depth > 0),
+				bodyThinkingFlag: useBodyThinkingOff(model) ? "chat_template_kwargs" : "not sent",
 				verbatimUserRequestChars: lastUser ? Math.min(messageText(lastUser).length, verbatimLimit) : 0,
 				attempts,
 			},

@@ -6,7 +6,7 @@ The extension file is only reported, never deleted (remove it manually if you wa
 """
 import json, os, shutil, sys
 
-AGENT = os.path.expanduser("~/.pi/agent")
+AGENT = os.environ.get("PI_AGENT_DIR") or os.path.expanduser("~/.pi/agent")
 BACKUPS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "backup")
 stamp = sys.argv[1] if len(sys.argv) > 1 else open(os.path.join(BACKUPS, "LATEST")).read().strip()
 src = os.path.join(BACKUPS, stamp)

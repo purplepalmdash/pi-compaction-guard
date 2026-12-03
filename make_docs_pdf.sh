@@ -64,10 +64,10 @@ PY
 
 render "docs/guide-zh-CN.md" "docs/guide-zh-CN" "zh-CN" \
   "Pi 自动压缩失败：交付指南（小白版）" \
-  "适用：Pi + 模型 <code>arcb60 / qwen3.8-flash-next-iq3_s</code>（其它模型见第 6 节）· 症状：<code>Auto-compaction failed: … hit the token cap …</code>" \
+  "适用：Pi + 任意 provider/模型（自托管 OpenAI 兼容网关，实测 llama.cpp 128K）· 症状：<code>Auto-compaction failed: … hit the token cap …</code>" \
   "Pi 自动压缩失败 · 交付指南（小白版）"
 
 render "docs/guide-en.md" "docs/guide-en" "en" \
   "Pi keeps failing to compact? A copy-paste fix (beginner guide)" \
-  "For Pi + <code>arcb60 / qwen3.8-flash-next-iq3_s</code> on a self-hosted gateway; other models see §6" \
+  "For Pi with any reasoning model behind an OpenAI-compatible gateway (measured on a llama.cpp gateway, 128K)" \
   "Pi auto-compaction fix · beginner guide"

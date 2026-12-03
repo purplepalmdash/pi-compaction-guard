@@ -10,12 +10,18 @@ copy() { mkdir -p "$(dirname "$OUT/$1")"; cp "$1" "$OUT/$1"; }
 
 cp docs/guide-zh-CN.md "$OUT/开始这里.md"
 cp docs/guide-zh-CN.pdf "$OUT/开始这里-打印版.pdf"   # 本文的 A4 打印版
+cp README.md "$OUT/README-en.md"                     # English front page
+cp README.zh-CN.md "$OUT/README-中文.md"
 copy install.sh
 copy extension/compaction-guard.ts
 copy changes/apply_changes.py
 copy changes/revert_changes.py
 copy changes/CHANGES.md
 copy verify/selfcheck.sh
+copy verify/targets.py
+copy verify/fixtures/models.json
+copy verify/fixtures/settings.json
+copy verify/out/targets-sample.md
 copy verify/probe_gateway.sh
 copy verify/e2e_compaction.sh
 copy verify/summarize_matrix.mjs

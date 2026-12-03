@@ -66,9 +66,11 @@ checkpoint length stays normal.
 
 ## 1. What you need
 
-- Pi already installed and working (`pi --version` prints something; tested on 1.7.0)
-- The model already usable in Pi, i.e. it appears in `~/.pi/agent/models.json`
-  (in our example under provider `arcb60`, model `qwen3.8-flash-next-iq3_s`)
+- Pi already installed and working (`pi --version` prints something; tested on 1.3.0 – 1.7.0)
+- The model already usable in Pi, i.e. it appears in `~/.pi/agent/models.json` under **any** provider name you chose
+  (`ollama`, `vllm-lan`, `gpu2`, `arcb60`, …). Nothing in this repository assumes a name.
+- The model must be a **reasoning** model — that is the only case where Pi asks the summary to "think". `verify/selfcheck.sh`
+  tells you which of your models are reasoning models.
 - Network access to your model gateway, with the same credentials
 - `python3` (for the config step). `node` ≥ 20 only if you want to run the verification scripts
 
@@ -92,31 +94,47 @@ bash verify/selfcheck.sh
 Lines that matter:
 
 ```
-  model   compat : {}                                        ← not fixed yet, expected
-  >>> model.compat.thinkingFormat should be "qwen-chat-template": not set (install.sh will add it)
-  compaction.modelOverrides[arcb60/qwen3.8-flash-next-iq3_s] = not set (install.sh will add it)
-  qwen3.8-flash-next-iq3_s: server context=131072  output=131064
+--- every model on this machine, and whether it needs the fix (verify/targets.py)
+  lan-ollama/qwen3:14b            True      40960/-      8192   -                AT RISK  *
+    → no compat.thinkingFormat (try 'qwen-chat-template'; confirm with verify/probe_gateway.sh); no compaction.modelOverrides
+  lan-ollama/nomic-embed-text     False      2048/-       512   -                not affected
+  * = your settings default. at risk: 1
+
+--- target model: lan-ollama/qwen3:14b
+  thinkingFormat : not set — install.sh picks a format from the model name; confirm with verify/probe_gateway.sh
+  compaction.modelOverrides[lan-ollama/qwen3:14b] = not set (install.sh will add it)
+
+--- pi internals (does THIS pi version have the bug, and the APIs the extension needs?)
+  inherits the session thinking level when summarizing: YES -> compaction can hit the token cap; the guard is needed
+  extension API generateSummaryWithUsage: present
 ```
 
-If it says `provider 'arcb60' not found` or `model '…' is not under provider '…'`, jump to **§6a** before continuing.
-The last line, `server context=…`, is your gateway's **real** context window — you need it if you change sizes later.
+`AT RISK` just means "reasoning model, nothing patched yet" — that is what you expected to see. `*` marks the model Pi
+uses by default here, which is what `bash install.sh` will patch. If the `pi internals` line says **no** ("this pi already
+has upstream pi#11207 proposal 1"), your Pi is new enough that the config change alone may be sufficient — still
+install the extension, it is what protects you when a summary is too long (§0, change C).
 
 ### Step 2 — install (idempotent: running it twice is safe)
 
 ```bash
-bash install.sh
+bash install.sh                  # your settings default model
+bash install.sh --all-at-risk    # …or every reasoning model listed above
+bash install.sh --targets "lan-ollama/qwen3:14b,lan-vllm/DeepSeek-R1-Q4"
 ```
 
-Success looks like this (three `APPLY` lines; if already installed you get `nothing to do`):
+Success looks like this (if everything is already in place you get `nothing to do`):
 
 ```
-[1/3] config (models.json compat.thinkingFormat + settings.json compaction.modelOverrides)
+[1/4] models on this host (read-only)
+…
+[2/4] config (models.json compat.thinkingFormat + settings.json compaction.modelOverrides)
+auto target (settings default): lan-ollama/qwen3:14b
 backup -> <your-checkout>/changes/backup/20261203-091701
-APPLY  models.json  : arcb60/qwen3.8-flash-next-iq3_s.compat.thinkingFormat = 'qwen-chat-template'
-APPLY  settings.json: compaction.modelOverrides['arcb60/qwen3.8-flash-next-iq3_s'] = {'reserveTokens': 24000, 'keepRecentTokens': 20000}
+APPLY  models.json  : lan-ollama/qwen3:14b.compat.thinkingFormat = 'qwen-chat-template'
+APPLY  settings.json: compaction.modelOverrides['lan-ollama/qwen3:14b'] = {'reserveTokens': 24000, 'keepRecentTokens': 20000}
 APPLY  extensions   : install <your-checkout>/extension/compaction-guard.ts -> ~/.pi/agent/extensions/compaction-guard.ts
-
-done. Restart running pi sessions (or /reload) to pick up the extension.
+[3/4] extension -> ~/.pi/agent/extensions/compaction-guard.ts
+[4/4] done.
 ```
 
 **Keep that `backup -> …` path.** It holds your untouched `models.json` / `settings.json`, so you can undo everything
@@ -141,12 +159,16 @@ bash verify/selfcheck.sh
 You should now see:
 
 ```
-  model   compat : {"thinkingFormat": "qwen-chat-template"}
-  >>> model.compat.thinkingFormat should be "qwen-chat-template": OK
-  compaction.modelOverrides[arcb60/qwen3.8-flash-next-iq3_s] = {"reserveTokens": 24000, "keepRecentTokens": 20000}
+  lan-ollama/qwen3:14b            True      40960/-      8192   qwen-chat-template  {"reserveTokens":24000,…}  config set
+  thinkingFormat : OK (qwen-chat-template)
+  compaction.modelOverrides[lan-ollama/qwen3:14b] = {"reserveTokens": 24000, "keepRecentTokens": 20000}
+  needing config: 0   config set: 1   guard extension: installed
   compaction-guard.ts
   ⚠ owns session_before_compact: compaction-guard.ts
 ```
+
+`AT RISK` → `PARTIAL` → `config set` is the progress bar for the **config** half. The extension is a separate line:
+it is what catches you when a summary is too long even though nothing should be thinking.
 
 That `⚠` line is **not an error**. It reminds you that **only one extension may own the compaction event**. If you had
 installed a similar extension before (for example `pi-safe-compact`), keep **one**, not both: Pi runs every
@@ -175,8 +197,12 @@ This experiment **never touches your real config**: it builds a throwaway Pi in 
 `--agent-dir`, shrinks the window on purpose to amplify the failure, and runs the same task twice.
 
 ```bash
-bash verify/e2e_compaction.sh
+bash verify/e2e_compaction.sh                       # your settings default model
+PROVIDER=ollama MODEL="qwen3:14b" bash verify/e2e_compaction.sh   # any other reasoning model
 ```
+
+(It copies your `models.json` into `/tmp/pi-e2e-agent`, renames the provider to `<name>-tiny`, and shrinks the window.
+If the model you pick is not a reasoning model, the script says so and stops — the bug cannot appear there.)
 
 Reference result from our machine:
 
@@ -214,7 +240,9 @@ which is exactly why `install.sh` does both.
 
 | Symptom | What to do |
 |---|---|
-| `install.sh` says `model arcb60/… not found in models.json` | your provider/model ids differ → §6a |
+| `install.sh` / `apply_changes.py` says `not found in …: <name>/<model>` | it prints the provider/model names you actually have — pick one: `bash install.sh --targets "<name>/<model>"` (or `--all-at-risk`) → §6a |
+| `selfcheck` prints `not affected` for a model | correct: it is not a reasoning model, Pi never asks it to think while summarising. Find the reasoning model you are actually using with `python3 verify/targets.py` |
+| Pi notifies `server rejected chat_template_kwargs; continuing without the body flag` | your server does not accept that parameter. Harmless: the guard drops it and continues; run `verify/probe_gateway.sh` to find the parameter your server does accept (§6b) |
 | The original error persists after `/reload` | ① re-run `bash verify/selfcheck.sh` and check those three lines; ② make sure you edited the `~/.pi/agent` of **this** machine (containers / remote hosts need their own install); ③ `pi --version` |
 | `selfcheck` reports **two** compaction-event owners | remove the redundant one (keep `compaction-guard.ts`, or keep the other and delete this one) |
 | You see `Original context retained` | the model could not finish even the split pieces: lower `keepRecentTokens` (e.g. `20000 → 12000`) and raise `reserveTokens` (e.g. `24000 → 32000`) for that model in `settings.json`, or ask for a bigger server window (§6c) |
@@ -228,14 +256,19 @@ which is exactly why `install.sh` does both.
 
 ### 6a Different model or provider id (most common)
 
-Override with environment variables — `install.sh` passes them through:
+There is nothing to rename: `selfcheck.sh` and `install.sh` read **your** `~/.pi/agent/models.json` and, with no
+arguments, take the model from `settings.json` (`defaultProvider` / `defaultModel`).
 
 ```bash
-PROVIDER=yourProvider MODEL=yourModel bash install.sh
-PROVIDER=yourProvider MODEL=yourModel bash verify/selfcheck.sh
+bash install.sh --all-at-risk                     # every reasoning model you have
+bash install.sh --targets "ollama/qwen3:14b,gpu2/deepseek-r1"
+bash install.sh --provider ollama --model-id "qwen3:14b"
+python3 verify/targets.py                         # what is on this machine + verdicts
+PI_AGENT_DIR=/srv/pi/.pi/agent bash install.sh    # Pi config directory elsewhere (containers, shared installs)
 ```
 
-Or explicitly: `python3 changes/apply_changes.py --provider yourProvider --model-id yourModel`
+The same `PI_AGENT_DIR` / `PROVIDER` / `MODEL` environment variables work for `verify/selfcheck.sh`,
+`verify/targets.py`, `verify/plan_for_window.py` and `verify/e2e_compaction.sh`.
 
 ### 6b Not sure whether your gateway can disable thinking at all
 
@@ -245,11 +278,11 @@ bash verify/probe_gateway.sh
 
 It sends a handful of tiny requests and reports which parameter your gateway actually honours.
 
-- Honours `chat_template_kwargs.enable_thinking` (typical llama.cpp) → keep the default `qwen-chat-template`, change nothing.
-- Honours a different field → use the generic form:
-  `python3 changes/apply_changes.py --thinking-format chat-template`,
+- Honours `chat_template_kwargs.enable_thinking` (typical llama.cpp) → `qwen-chat-template` or `chat-template` both work; keep what `install.sh` chose.
+- Honours a different field → `python3 changes/apply_changes.py --targets "<p>/<m>" --thinking-format chat-template`,
   then put the key your template understands into that model's `compat.chatTemplateKwargs` (e.g. `{"thinking": false}`).
-- Honours none of them → the config half is a no-op, but the extension's split-and-cancel logic still stops the error.
+- Honours none of them → `--thinking-format none`: the config half is skipped, and the extension's
+  remove-reasoning + split-and-cancel logic still stops the error.
 
 For reference, the `compat.thinkingFormat` values Pi 1.7.0 knows and the field each one sends:
 
@@ -284,9 +317,10 @@ Order matters: first make the server report the new window (`selfcheck` shows `s
 
 ### 6d Non-Qwen models
 
-`qwen-chat-template` sends `chat_template_kwargs: {enable_thinking: …}` — that key belongs to Qwen-style templates. For
-other families switch `thinkingFormat` to a matching value (`chat-template` is the generic one, plus `deepseek`, `zai`,
-`together`, `openrouter`, `string-thinking`, `baseten`). Decide with the probe in §6b.
+`install.sh` suggests the format from the model name (`qwen*` → `qwen-chat-template`, `deepseek*` → `deepseek`,
+`glm*` → `zai`, other self-hosted → `chat-template`) and skips the change for known cloud APIs. The suggestion is a
+starting point, not a measurement — confirm with §6b, and override with
+`--thinking-format <value|none>` per run.
 
 ---
 
@@ -298,6 +332,7 @@ python3 changes/revert_changes.py                      # restores models.json + 
 rm ~/.pi/agent/extensions/compaction-guard.ts          # the extension is never deleted automatically (safer)
 ```
 
+(If your Pi config lives elsewhere: `PI_AGENT_DIR=/srv/pi/.pi/agent python3 changes/revert_changes.py`.)
 Then `/reload`. Your untouched originals live in `changes/backup/<timestamp>/` forever.
 
 ---
@@ -306,12 +341,15 @@ Then `/reload`. Your untouched originals live in `changes/backup/<timestamp>/` f
 
 Changed (only these):
 
-1. `~/.pi/agent/models.json`: adds `compat.thinkingFormat` on **that one model**
+1. `~/.pi/agent/models.json`: adds `compat.thinkingFormat` on **the model(s) you targeted** (with no arguments: your
+   settings default model; with `--all-at-risk`: every reasoning model)
 2. `~/.pi/agent/settings.json`: adds `compaction.modelOverrides["<provider>/<model>"] = {reserveTokens: 24000, keepRecentTokens: 20000}`
-3. New file: `~/.pi/agent/extensions/compaction-guard.ts`
+   for those same targets
+3. New file: `~/.pi/agent/extensions/compaction-guard.ts` (one file, works on every model; restrict it with
+   `PI_COMPACTION_GUARD_ONLY` if you want)
 
-Not changed: API keys, default provider/model, any other provider or model, `maxTokens` / `contextWindow`
-(unless you run §6c yourself), and **not one line of Pi's own code**.
+Not changed: API keys, default provider/model, `maxTokens` / `contextWindow` (unless you run §6c yourself), models you
+did not target, and **not one line of Pi's own code**.
 
 ---
 
@@ -335,14 +373,16 @@ plus: the exact error line, what task you were doing, and roughly how long the s
 | `docs/illustrated-zh-CN.pdf` | 6-page illustrated explainer (analogy → cause → fix → result) |
 | `docs/solution.md` | full technical write-up: root cause, the three changes, verification |
 | `docs/upstream-issue-11207.md` | upstream issue pi#11207, its six proposals, and what we did with each |
-| `install.sh` | one-shot installer (idempotent) |
+| `install.sh` | one-shot installer (idempotent); `--all-at-risk` / `--targets` / `--provider` |
 | `extension/compaction-guard.ts` | the guard extension — the part that actually stops the error |
-| `changes/apply_changes.py` | idempotent config writer (`--provider` / `--model-id` / `--thinking-format`) |
+| `changes/apply_changes.py` | idempotent config writer (`--auto` / `--all-at-risk` / `--targets` / `--thinking-format` / `--reserve` / `--keep`) |
 | `changes/revert_changes.py` | rollback |
 | `changes/backup/` | created at install time: your originals (contains your API key — keep it private) |
-| `verify/selfcheck.sh` | read-only environment report; paste it when asking for help |
+| `verify/selfcheck.sh` | read-only environment report (models, config, Pi internals, extension conflicts); paste it when asking for help |
+| `verify/targets.py` | lists every provider/model on this machine and says which ones need the fix |
+| `verify/fixtures/models.json` | offline example config used to generate the samples above |
 | `verify/probe_gateway.sh` | which "disable thinking" parameter your gateway honours |
 | `verify/e2e_compaction.sh` | isolated before/after experiment in a real Pi session |
 | `verify/summarize_matrix.mjs`, `verify/extension_handler_test.mjs`, `verify/pi_paths.mjs` | 2×2 matrix, handler unit tests, path resolution |
 | `verify/plan_for_window.py` | computes sizing for 128K / 256K / 512K |
-| `verify/out/*.md` | raw output of the experiments above |
+| `verify/out/*.md` | raw output of the experiments above (`targets-sample.md` comes from the offline fixture) |

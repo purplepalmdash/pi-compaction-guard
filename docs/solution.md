@@ -150,3 +150,25 @@ transcript 更小 → 摘要可用输出上限更大（仍远高于 ~6–8k 的�
   因此扩展里的"分半重试 + 失败取消"是我们自己的补丁，pi 升级后仍然需要保留。
 - 若 pi 版本升级导致扩展报错（例如扩展 API 变化），pi 会打印错误并回落到默认压缩；
   届时先看 `changes/CHANGES.md` 的"API 依赖"一节。
+
+## 6. 换到别的机器 / 别的模型（v1.1.0）
+
+本仓库不再有写死的 provider 或模型名。落到新机器的顺序是：
+
+1. **先扫**：`python3 verify/targets.py` 读你自己的 `~/.pi/agent/models.json`，把每个 provider/模型列出来，判定依据是
+   pi 的判断条件本身——`model.reasoning`（为真时 pi 才会让摘要"边想边写"），再叠加 `thinkingFormat` /
+   `compaction.modelOverrides` 是否已就位，给出 `not affected` → `AT RISK` → `PARTIAL` → `config set`。
+   离线样例与前后对照：`verify/fixtures/models.json` → `verify/out/targets-sample{,-after}.md`。
+2. **再装**：`bash install.sh`（默认只改 settings 里的默认模型）、`--all-at-risk`（所有推理模型）、
+   `--targets 'p/m,p2/m2'`；`PI_AGENT_DIR=…` 换 agent 目录。`compat.thinkingFormat` 按模型名给建议值
+   （`qwen*`→`qwen-chat-template`，`deepseek*`→`deepseek`，`glm*`→`zai`，其它自托管→`chat-template`，已知云 API 跳过），
+   建议值未经探测不算数——用 `verify/probe_gateway.sh` 确认，或 `--thinking-format <格式|none>` 手动指定。
+3. **扩展与模型无关**：一个 `compaction-guard.ts` 覆盖所有模型；只想保护部分模型用
+   `PI_COMPACTION_GUARD_ONLY="p/m,bareId"`。对已知云 API 不发 `chat_template_kwargs`；
+   若服务器拒绝该参数（400 unrecognized argument），自动丢掉并原地重试同一步（handler 测试 case F）。
+4. **版本面**：`core/compaction/compaction.js` 里
+   `if (model.reasoning && thinkingLevel && thinkingLevel !== "off") options.reasoning = thinkingLevel`
+   这一行在已发布的 **pi 1.3.0 – 1.7.0** 中一致，上游修复（pi#11207 proposal 1）尚未发版；扩展用到的 API
+   （`session_before_compact`、`generateSummaryWithUsage`、`serializeConversation`、`convertToLlm`、
+   `compaction.modelOverrides`、`compat.thinkingFormat`）在这些版本里都存在。`verify/selfcheck.sh` 会直接对
+   **你这台**的 pi 安装下这个结论，而不是让人对照版本表。

@@ -8,7 +8,7 @@ Pi 的自动压缩会请模型把会话前半段浓缩成"清单"。自托管网
 直到上下文被强截断——模型开始忘记目标，工具调用密集的会话退化得最快。
 
 实测环境：**Pi 1.7.0** + provider `arcb60` + 模型 `qwen3.8-flash-next-iq3_s`（llama.cpp 网关，128K 窗口）。
-思路是通用的，换模型/换网关见 [小白指南第 6 节](docs/guide-zh-CN.md)。
+代码和脚本都不假设这个名字：它们只读**你自己** `~/.pi/agent/models.json` 里有的 provider（见下面「哪些模型会被改」）。
 
 > **第一次接触？** 从这份开始：**[docs/guide-zh-CN.md](docs/guide-zh-CN.md)**（打印版 **[docs/guide-zh-CN.pdf](docs/guide-zh-CN.pdf)**）
 > 图解版：**[docs/illustrated-zh-CN.pdf](docs/illustrated-zh-CN.pdf)** · 英文：**[docs/guide-en.md](docs/guide-en.md)** / **[.pdf](docs/guide-en.pdf)**
@@ -17,17 +17,20 @@ Pi 的自动压缩会请模型把会话前半段浓缩成"清单"。自托管网
 
 ```bash
 git clone <本仓库> pi-compaction-guard && cd pi-compaction-guard
-bash verify/selfcheck.sh     # 1. 只读自检：看你这台机器现在的状态（不花 token）
-bash install.sh              # 2. 改配置 + 安装扩展（改之前自动备份你的配置）
+bash verify/selfcheck.sh          # 1. 只读：列出你这台机器上所有模型，标出哪些有风险（不花 token）
+bash install.sh                   # 2. 给 settings 里的默认模型装好（改之前自动备份）
+bash install.sh --all-at-risk     #    …或者给 models.json 里所有推理模型都装
 # 3. 在已经打开的每个 Pi 会话里输入：
 #      /reload
-bash verify/selfcheck.sh     # 4. 确认：thinkingFormat OK、modelOverrides 已写、扩展已就位
+bash verify/selfcheck.sh          # 4. 确认：thinkingFormat 已写、modelOverrides 已写、扩展已就位
 ```
 
-provider / 模型名不一样，不用改代码：
+provider 叫什么由你定——`ollama`、`vllm-lan`、`gpu2` 都行。想指名目标：
 
 ```bash
-PROVIDER=你的provider MODEL=你的模型 bash install.sh
+bash install.sh --targets "ollama/qwen3:14b,vllm-lan/DeepSeek-R1-Q4"
+bash install.sh --provider ollama --model-id "qwen3:14b"
+PI_AGENT_DIR=/opt/pi/.pi/agent bash install.sh      # agent 目录不在 ~/.pi/agent
 ```
 
 全部撤销：
@@ -50,6 +53,30 @@ rm ~/.pi/agent/extensions/compaction-guard.ts
 
 只改配置不够（1.7.0 上），只装扩展也会让网关继续请求思考。`verify/summarize_matrix.mjs` 的 2×2 对照显示：只有"两者都做"这一格成功。
 
+## 哪些模型会被改
+
+Pi 只要 **`model.reasoning` 为真**且会话思考档位不是 `off`，就会让模型边想边写摘要。所以需要改动 A/B 的模型集合，就是"你的推理模型"——本仓库从你自己机器上算出来，不写死名单：
+
+```bash
+python3 verify/targets.py                    # 表格：你有的每个 provider/模型 + 判定
+python3 verify/targets.py --at-risk --ids    # 只出列表，可以管道
+python3 changes/apply_changes.py --all-at-risk   # 只给这些装
+```
+
+```
+TARGET                          reaso      window    maxTok  thinkingFormat   判定
+lan-ollama/qwen3:14b            True      40960/-      8192   -                AT RISK  *
+lan-vllm/DeepSeek-R1-Q4         True     163840/-     32768   -                AT RISK
+cloud-gateway/reasoner-pro      True     200000/-     16384   openrouter       AT RISK
+lan-ollama/nomic-embed-text     False      2048/-       512   -                不受影响
+…
+needing config: 3   config set: 0   guard extension: NOT installed
+```
+
+判定会随着安装变化：`AT RISK` → `PARTIAL` → `config set`。安装前/后的完整样例（离线样例 `verify/fixtures/models.json` 生成，不含真实主机和 key）：`verify/out/targets-sample.md`、`verify/out/targets-sample-after.md`。
+
+推荐的 `compat.thinkingFormat` 是按模型名猜的（`qwen*` → `qwen-chat-template`，`deepseek*` → `deepseek`，其它自托管 → `chat-template`），已知云 API 直接跳过。猜的要验证：`verify/probe_gateway.sh` 会打印**你的**服务器认哪个参数；`--thinking-format <格式|none>` 手动指定。**扩展**不需要名单（任何模型都适用），只想保护部分模型时用 `PI_COMPACTION_GUARD_ONLY="ollama/qwen3:14b"`。
+
 ## 为什么是"取消压缩"而不是"写个大概"
 
 残缺清单比没有清单更糟：它会悄悄误导之后每一轮。所以扩展的做法是：
@@ -69,6 +96,8 @@ rm ~/.pi/agent/extensions/compaction-guard.ts
 | 真实 Pi 会话（缩小窗口放大症状，`verify/e2e_compaction.sh`） | `Auto-compaction failed … token cap` ×3，**写出 0 份清单** | 3/3 压缩成功，`calls=1`、`reasoning=0` |
 | Pi 自带摘要器 2×2 对照（`verify/summarize_matrix.mjs`） | 四格里三格失败 | 仅"compat + 关思考"成功（清单 2359 字、思考 0 字） |
 | 扩展 handler（真实网关 + stub，`verify/extension_handler_test.mjs`） | — | 真实网关一次成功；超长输入分半收敛；provider 报错只调 1 次即取消 |
+| 服务器不认 `chat_template_kwargs`（case F） | — | 从 400 报错识别，丢掉该参数，同一步重试一次 → 清单写出 |
+| 换别的推理模型跑 e2e（`PROVIDER=… MODEL=… bash verify/e2e_compaction.sh`） | 同样失败 | 同样成功 |
 
 修复前一次摘要响应里 **1259 token 中有 436 是思考**；修复后 `reasoning=0`。
 
@@ -82,6 +111,8 @@ rm ~/.pi/agent/extensions/compaction-guard.ts
 | `PI_COMPACTION_GUARD_MAX_INPUT_TOKENS` | `96000` | 单次请求最多送多少 transcript，超过就分半 |
 | `PI_COMPACTION_GUARD_MAX_DEPTH` / `_MAX_CALLS` | `3` / `12` | 分半上限；超过就取消这次压缩 |
 | `PI_COMPACTION_GUARD_MAX_VERBATIM_CHARS` | `20000` | 清单中原样保留的用户请求长度上限 |
+| `PI_COMPACTION_GUARD_ONLY` | *（全部模型）* | `"provider/模型,裸模型名"`：只保护这些，其它仍走 Pi 自带压缩 |
+| `PI_COMPACTION_GUARD_THINKING_OFF` | auto | `none` 从不发这个参数；`chat_template_kwargs` 总发；auto = 自托管 OpenAI 兼容服务发、已知云 API 不发，服务器报错则本次运行内自动停用 |
 
 服务端窗口更大（128K / 256K / 512K）就让脚本算参数；服务端没回报的窗口它不会写：
 
@@ -92,6 +123,19 @@ python3 verify/plan_for_window.py --apply 262144 --out verify/out/sizing-plan.md
 
 ## 兼容性与限制
 
+- **哪些 Pi 版本受影响**：成因在 `core/compaction/compaction.js` 里这行
+  `if (model.reasoning && thinkingLevel && thinkingLevel !== "off") options.reasoning = thinkingLevel`。比对已发布的包，
+  **1.3.0 → 1.7.0** 这一行完全一致，修复合进 main 但**未发版**。扩展用到的 API（`session_before_compact`、
+  `generateSummaryWithUsage`、`serializeConversation`、`convertToLlm`、`compaction.modelOverrides`、`compat.thinkingFormat`）
+  在这些版本里都在。别信我这张表，让 `verify/selfcheck.sh` 对你自己的安装下结论：
+
+  ```
+  --- pi internals (does THIS pi version have the bug, and the APIs the extension needs?)
+    inherits the session thinking level when summarizing: YES -> compaction can hit the token cap; the guard is needed
+    extension API generateSummaryWithUsage: present
+    compat.thinkingFormat values      : ant-ling, baseten, chat-template, deepseek, openai, openrouter, qwen, …
+  ```
+- **云 API**（OpenAI、Anthropic、Google、Groq、xAI、Mistral、OpenRouter）：扩展照样去掉摘要请求的 `reasoning`，但**不会**发 `chat_template_kwargs`；万一服务器拒绝这个参数，本次运行内自动停用（case F）。
 - **Pi 1.7.0**（用到的扩展 API：`session_before_compact`、`ctx.modelRegistry.streamSimple`、`generateSummaryWithUsage`）。
   Pi 在扩展抛错时会回落到自带压缩，所以升级后若 API 变了，是"退回旧行为"而不是卡死；升级后请跑 `verify/e2e_compaction.sh`。
 - **上游状态**：pi#11207。建议 1（摘要不请求思考）已合并进上游 main（PR #11213），但截至 1.7.0 **尚未发版**——升级 Pi 暂时修不好；建议 2 被标 not planned。
@@ -108,7 +152,7 @@ python3 verify/plan_for_window.py --apply 262144 --out verify/out/sizing-plan.md
 | `docs/upstream-issue-11207.md` | 上游 issue 与 6 条建议的处置 |
 | `install.sh`、`changes/` | 安装、回滚、备份（备份含 API key，不入库） |
 | `extension/compaction-guard.ts` | 督导员扩展（315 行，注释详尽） |
-| `verify/` | 自检、网关探测、e2e 对照、handler 测试、窗口参数计算与原始输出 |
+| `verify/` | 自检、模型扫描（`targets.py`）+ 离线样例、网关探测、e2e 对照、handler 测试、窗口参数计算与原始输出 |
 | `make_docs_pdf.sh`、`make_kit.sh` | 重新生成打印版指南 / 打离线交付包 |
 
 ## 许可

@@ -1,23 +1,42 @@
 #!/usr/bin/env bash
-# Read-only environment report: prints the facts about THIS machine so you can self-check
-# or paste the whole block when asking for help. Changes nothing, never prints your API key.
-#   bash verify/selfcheck.sh            # normal check (costs no tokens)
-#   bash verify/selfcheck.sh --llm      # also run one real chat round-trip (a few tokens)
-#   PROVIDER=xxx MODEL=yyy bash verify/selfcheck.sh
+# Read-only environment report: the facts about THIS machine, for self-checking or for
+# pasting whole when asking for help. Changes nothing, never prints an API key.
+#
+#   bash verify/selfcheck.sh                      # checks your settings default model
+#   PROVIDER=xxx MODEL=yyy bash verify/selfcheck.sh   # check one specific model instead
+#   bash verify/selfcheck.sh --llm                # also one real chat round-trip (few tokens)
 set -uo pipefail
-PROVIDER="${PROVIDER:-arcb60}"
-MODEL="${MODEL:-qwen3.8-flash-next-iq3_s}"
-AGENT="$HOME/.pi/agent"
-KEY="$PROVIDER/$MODEL"
+cd "$(dirname "$0")/.."
+AGENT="${PI_AGENT_DIR:-$HOME/.pi/agent}"
 
+# target: explicit env wins, otherwise the model pi uses by default here
+TARGET_SRC="PROVIDER/MODEL env"
+if [ -z "${PROVIDER:-}" ] || [ -z "${MODEL:-}" ]; then
+  TARGET_SRC="settings.json default"
+  eval "$(python3 - "$AGENT" <<'PY'
+import json, os, sys
+agent = sys.argv[1]
+try:
+    s = json.load(open(os.path.join(agent, "settings.json")))
+    print(f'PROVIDER="{s.get("defaultProvider") or ""}" MODEL="{s.get("defaultModel") or ""}"')
+except Exception:
+    print('PROVIDER="" MODEL=""')
+PY
+)"
+fi
+KEY="${PROVIDER}/${MODEL}"
 echo "======== compaction self-check $(date -Iseconds) ========"
 echo "host/user   : $(hostname) / $(whoami)"
-echo "pi version  : $(cat "$AGENT/install/current-version" 2>/dev/null || echo '(cannot read ~/.pi/agent/install/current-version)')  |  pi --version: $(pi --version 2>&1 | head -1)"
+echo "pi version  : $(cat "$AGENT/install/current-version" 2>/dev/null || echo '(no ~/.pi/agent/install/current-version)')  |  pi --version: $(pi --version 2>&1 | head -1)"
 echo "node        : $(node --version 2>/dev/null || echo '(not installed; only needed by verify/*.mjs)')"
 echo "agent dir   : $AGENT $([ -d "$AGENT" ] && echo '(exists)' || echo '(missing - is pi installed?)')"
+echo "checked for : $KEY  (from $TARGET_SRC)"
 
-echo "--- models.json"
-python3 - "$AGENT" "$PROVIDER" "$MODEL" <<'PY'
+echo "--- every model on this machine, and whether it needs the fix (verify/targets.py)"
+python3 verify/targets.py 2>&1 | sed 's/^/  /'
+
+echo "--- target model: $KEY"
+python3 - "$AGENT" "${PROVIDER:-}" "${MODEL:-}" <<'PY'
 import json, os, sys
 agent, provider, model_id = sys.argv[1:4]
 path = os.path.join(agent, "models.json")
@@ -27,21 +46,20 @@ try:
     cfg = json.load(open(path))
 except Exception as e:
     print(f"  JSON parse error: {e}"); raise SystemExit
-prov = (cfg.get("providers") or {}).get(provider)
+provs = cfg.get("providers") or {}
+prov = provs.get(provider)
 if not prov:
-    print(f"  provider '{provider}' not found. providers on this machine: {', '.join(sorted((cfg.get('providers') or {}).keys()))}")
-    raise SystemExit
+    print(f"  provider '{provider}' not found. providers here: {', '.join(sorted(provs))}"); raise SystemExit
 model = next((m for m in prov.get("models", []) if m.get("id") == model_id), None)
 if not model:
-    print(f"  model '{model_id}' is not under provider '{provider}'. models there: {', '.join(m.get('id','?') for m in prov.get('models', []))}")
-    raise SystemExit
-print(f"  baseUrl        : {prov.get('baseUrl')}")
+    print(f"  model '{model_id}' not under '{provider}'. models there: {', '.join(m.get('id','?') for m in prov.get('models', []))}"); raise SystemExit
+compat = {**(prov.get("compat") or {}), **(model.get("compat") or {})}
+print(f"  baseUrl        : {prov.get('baseUrl')}   api: {model.get('api') or prov.get('api')}")
 print(f"  apiKey         : {'configured (value not printed)' if prov.get('apiKey') else 'not set (may come from an env var)'}")
-print(f"  contextWindow  : {model.get('contextWindow')}   maxTokens: {model.get('maxTokens')}   reasoning: {model.get('reasoning')}")
-print(f"  provider compat: {json.dumps(prov.get('compat') or {}, ensure_ascii=False)}")
-print(f"  model   compat : {json.dumps(model.get('compat') or {}, ensure_ascii=False)}")
-print(f"  >>> model.compat.thinkingFormat should be \"qwen-chat-template\": "
-      f"{'OK' if (model.get('compat') or {}).get('thinkingFormat') == 'qwen-chat-template' else 'not set (install.sh will add it)'}")
+print(f"  contextWindow  : {model.get('contextWindow')}   maxTokens: {model.get('maxTokens')}   reasoning: {model.get('reasoning', prov.get('reasoning'))}")
+print(f"  compat         : {json.dumps(compat, ensure_ascii=False)}")
+fmt = compat.get("thinkingFormat")
+print(f"  thinkingFormat : {'OK (' + fmt + ')' if fmt else 'not set — install.sh picks a format from the model name; confirm with verify/probe_gateway.sh'}")
 PY
 
 echo "--- settings.json"
@@ -52,45 +70,77 @@ path = os.path.join(agent, "settings.json")
 if not os.path.exists(path):
     print(f"  not found: {path}"); raise SystemExit
 s = json.load(open(path))
-ov = (((s.get("compaction") or {}).get("modelOverrides") or {}).get(key))
+comp = s.get("compaction") or {}
+ov = (comp.get("modelOverrides") or {}).get(key)
 print(f"  compaction.modelOverrides[{key}] = {json.dumps(ov, ensure_ascii=False) if ov else 'not set (install.sh will add it)'}")
-print(f"  defaultProvider/defaultModel     = {s.get('defaultProvider')}/{s.get('defaultModel')}  (if this host is unreachable, pi -p fails for unrelated reasons)")
+print(f"  global compaction settings      = {json.dumps({k: v for k, v in comp.items() if k != 'modelOverrides'}, ensure_ascii=False) or '{}'}")
+print(f"  defaultProvider/defaultModel    = {s.get('defaultProvider')}/{s.get('defaultModel')}")
 PY
 
-echo "--- extensions (conflict check: more than one owner of the compaction event doubles cost/time)"
+echo "--- pi internals (does THIS pi version have the bug, and the APIs the extension needs?)"
+python3 - "$AGENT" <<'PY'
+import glob, json, os, re, sys
+agent = sys.argv[1]
+cands = sorted(glob.glob(os.path.join(agent, "install/releases/*/node_modules/@earendil-works/pi-coding-agent/dist")))
+cands += glob.glob(os.path.expanduser("~/.nvm/versions/node/*/lib/node_modules/@earendil-works/pi-coding-agent/dist"))
+cands += glob.glob("/usr/local/lib/node_modules/@earendil-works/pi-coding-agent/dist")
+cands += glob.glob("/usr/lib/node_modules/@earendil-works/pi-coding-agent/dist")
+d = cands[-1] if cands else None
+if not d:
+    print("  could not locate the installed pi dist/ directory — skipping this check")
+    raise SystemExit
+def read(p):
+    try:
+        return open(p, encoding="utf8", errors="replace").read()
+    except Exception:
+        return ""
+comp = read(os.path.join(d, "core/compaction/compaction.js"))
+idx = read(os.path.join(d, "index.js")) + read(os.path.join(d, "index.mjs"))
+schemas = read(os.path.join(d, "core/pi-ai-schemas.d.ts"))
+alljs = []
+for root, _dirs, files in os.walk(d):
+    for f in files:
+        if f.endswith(".js") and not f.endswith(".map"):
+            alljs.append(os.path.join(root, f))
+
+
+def in_dist(sym):
+    for p in alljs:
+        if sym in read(p):
+            return True
+    return False
+
+
+bug = "model.reasoning && thinkingLevel" in comp
+print(f"  dist          : {d}")
+print(f"  inherits the session thinking level when summarizing: "
+      f"{'YES -> compaction can hit the token cap; the guard is needed' if bug else 'no (this pi already has upstream pi#11207 proposal 1)'}")
+for sym in ("generateSummaryWithUsage", "serializeConversation", "convertToLlm"):
+    print(f"  extension API {sym:<24}: {'present' if sym in comp or sym in idx else 'MISSING -> extension will not load'}")
+print(f"  session_before_compact event       : {'present' if in_dist('session_before_compact') else 'MISSING'}")
+print(f"  compaction.modelOverrides support  : {'present' if in_dist('modelOverrides') else 'MISSING (use global compaction settings instead)'}")
+fmts = re.findall(r'"([a-z-]+)"', schemas.split("thinkingFormat?")[1][:400]) if "thinkingFormat?" in schemas else []
+print(f"  compat.thinkingFormat values      : {', '.join(fmts[:12]) or '(unknown)'}")
+PY
+
+echo "--- extensions (conflict check: two owners of the compaction event double cost/time)"
 if [ -d "$AGENT/extensions" ]; then
   ls -1 "$AGENT/extensions" | sed 's/^/  /'
   for f in "$AGENT/extensions"/*.ts "$AGENT/extensions"/*.js; do
     [ -e "$f" ] || continue
-    if grep -q "session_before_compact" "$f" 2>/dev/null; then
-      echo "  ⚠ owns session_before_compact: $(basename "$f")"
-    fi
-  done
-  for f in "$HOME/.pi/agent/npm/node_modules"/*/package.json; do
-    [ -e "$f" ] || continue
-    d=$(dirname "$f")
-    grep -lq "session_before_compact" "$d"/index.js "$d"/dist/index.js 2>/dev/null && echo "  ⚠ third-party compaction extension installed: $(basename "$d")"
+    grep -q "session_before_compact" "$f" 2>/dev/null && echo "  ⚠ owns session_before_compact: $(basename "$f")"
   done
 else
   echo "  (no extensions directory)"
 fi
-
-echo "--- gateway (read-only /v1/models; key is never sent elsewhere)"
-python3 - "$AGENT" "$PROVIDER" <<'PY'
-import json, os, sys, urllib.request
-agent, provider = sys.argv[1:3]
-try:
-    prov = json.load(open(os.path.join(agent, "models.json")))["providers"][provider]
-    url = prov["baseUrl"].rstrip("/") + "/models"
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {prov.get('apiKey','')}"})
-    body = json.load(urllib.request.urlopen(req, timeout=20))
-    for m in body.get("data", [])[:3]:
-        lim, meta = m.get("limit") or {}, m.get("meta") or {}
-        print(f"  {m.get('id')}: server context={lim.get('context') or meta.get('n_ctx') or m.get('context_length')}"
-              f"  output={lim.get('output') or (meta.get('llamaswap') or {}).get('max_output_tokens')}")
-except Exception as e:
-    print(f"  could not read /v1/models for {provider}: {e}")
-PY
+for f in "$AGENT/npm/node_modules"/*/package.json; do
+  [ -e "$f" ] || continue
+  d=$(dirname "$f")
+  grep -lq "session_before_compact" "$d"/index.js "$d"/dist/index.js 2>/dev/null && echo "  ⚠ third-party compaction extension installed: $(basename "$d")"
+done
+if [ -n "${PI_COMPACTION_GUARD_ONLY:-}" ]; then
+  echo "  PI_COMPACTION_GUARD_ONLY=$PI_COMPACTION_GUARD_ONLY (the guard only acts on those models)"
+fi
 
 if [ "${1:-}" = "--llm" ]; then
   echo "--- smoke test (one real chat round-trip)"

@@ -26,7 +26,7 @@ if "--out" in sys.argv:
     sys.argv.pop(_i + 1) if _path != sys.argv[_i + 1] or True else None
     sys.argv.pop(_i)
 
-AGENT = os.path.expanduser("~/.pi/agent")
+AGENT = os.environ.get("PI_AGENT_DIR") or os.path.expanduser("~/.pi/agent")
 PROVIDER = os.environ.get("PROVIDER", "arcb60")
 MODEL = os.environ.get("MODEL", "")      # empty = first model of that provider
 

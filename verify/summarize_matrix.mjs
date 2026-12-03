@@ -16,7 +16,7 @@ import { piImport } from "./pi_paths.mjs";
 
 const { generateSummaryWithUsage } = await piImport("@earendil-works/pi-coding-agent/dist/index.js");
 
-const cfgPath = path.join(os.homedir(), ".pi/agent/models.json");
+const cfgPath = path.join(process.env.PI_AGENT_DIR || path.join(os.homedir(), ".pi/agent"), "models.json");
 const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
 const provider = cfg.providers.arcb60;
 const entry = provider.models.find((m) => m.id === "qwen3.8-flash-next-iq3_s");

@@ -1,0 +1,29 @@
+{
+  "providers": {
+    "lan-ollama": {
+      "baseUrl": "http://192.0.2.10:11434/v1",
+      "api": "openai-completions",
+      "apiKey": "not-a-real-key",
+      "models": [
+        { "id": "qwen3:14b", "name": "Qwen3 14B", "reasoning": true, "contextWindow": 40960, "maxTokens": 8192 },
+        { "id": "nomic-embed-text", "name": "Nomic Embed", "reasoning": false, "contextWindow": 2048, "maxTokens": 512 }
+      ]
+    },
+    "lan-vllm": {
+      "baseUrl": "http://192.0.2.20:8000/v1",
+      "api": "openai-completions",
+      "apiKey": "not-a-real-key",
+      "models": [
+        { "id": "DeepSeek-R1-Q4", "name": "DeepSeek R1", "reasoning": true, "contextWindow": 163840, "maxTokens": 32768 }
+      ]
+    },
+    "cloud-gateway": {
+      "baseUrl": "https://api.example-cloud.com/v1",
+      "api": "openai-completions",
+      "apiKey": "not-a-real-key",
+      "models": [
+        { "id": "reasoner-pro", "name": "Reasoner Pro", "reasoning": true, "contextWindow": 200000, "maxTokens": 16384, "compat": { "thinkingFormat": "openrouter" } }
+      ]
+    }
+  }
+}
