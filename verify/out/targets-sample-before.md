@@ -1,0 +1,19 @@
+agent dir: verify/fixtures  (before installing)
+default model (settings.json): lan-ollama/qwen3:14b
+providers on this machine: 3  models: 4
+
+TARGET                                       reaso          window  maxTok thinkingFormat      override               verdict
+-----------------------------------------------------------------------------------------------------------------------------
+cloud-gateway/reasoner-pro                   True         200000/-   16384 openrouter          -                      PARTIAL  
+                                                                                                                        → no compaction.modelOverrides — install.sh would size it reserveTokens 36000 keepRecentTokens 31000 (window 200000 from models.json)
+lan-ollama/qwen3:14b                         True          40960/-    8192 -                   -                      AT RISK *
+                                                                                                                        → no compat.thinkingFormat (try 'qwen-chat-template'; confirm with verify/probe_gateway.sh); no compaction.modelOverrides — install.sh would size it reserveTokens 12000 keepRecentTokens 12000 (window 40960 from models.json)
+lan-ollama/nomic-embed-text                  False          2048/-     512 -                   -                      not affected  
+                                                                                                                        → non-reasoning model: pi does not ask it to think in summaries
+lan-vllm/DeepSeek-R1-Q4                      True         163840/-   32768 -                   -                      AT RISK  
+                                                                                                                        → no compat.thinkingFormat (try 'deepseek'; confirm with verify/probe_gateway.sh); no compaction.modelOverrides — install.sh would size it reserveTokens 29491 keepRecentTokens 25395 (window 163840 from models.json)
+
+* = your settings default.
+needing config: 3   config set: 0   guard extension: NOT installed (agent dir extensions/compaction-guard.ts)
+install for exactly those:
+  bash install.sh --targets 'cloud-gateway/reasoner-pro,lan-ollama/qwen3:14b,lan-vllm/DeepSeek-R1-Q4'

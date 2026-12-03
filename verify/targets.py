@@ -25,6 +25,8 @@ import json
 import os
 import re
 import sys
+
+import sizing as S  # noqa: E402  (verify/sizing.py — same directory)
 import urllib.request
 
 AGENT = os.environ.get("PI_AGENT_DIR") or os.path.expanduser("~/.pi/agent")
@@ -163,7 +165,11 @@ def verdict(r):
                      "pi sends nothing; add e.g. \"chatTemplateKwargs\": {\"enable_thinking\": false} "
                      "or use the format your probe showed")
     if not r["modelOverride"]:
-        notes.append("no compaction.modelOverrides")
+        w, src = S.window_for(r)
+        ov = S.auto(w, r.get("maxTokens"))
+        notes.append(f"no compaction.modelOverrides — install.sh would size it "
+                     f"reserveTokens {ov['reserveTokens']} keepRecentTokens {ov['keepRecentTokens']} "
+                     f"(window {w} from {src})")
     if r["serverContext"] and r["contextWindow"] and int(r["serverContext"]) < int(r["contextWindow"]):
         notes.append(f"declared window {r['contextWindow']} > server {r['serverContext']} — lower it or fix models.json")
     if notes:

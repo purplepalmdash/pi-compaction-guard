@@ -96,7 +96,8 @@ Lines that matter:
 ```
 --- every model on this machine, and whether it needs the fix (verify/targets.py)
   lan-ollama/qwen3:14b            True      40960/-      8192   -                AT RISK  *
-    → no compat.thinkingFormat (try 'qwen-chat-template'; confirm with verify/probe_gateway.sh); no compaction.modelOverrides
+    → no compat.thinkingFormat (try 'qwen-chat-template'; confirm with verify/probe_gateway.sh); no
+      compaction.modelOverrides — install.sh would size it reserveTokens 12000 keepRecentTokens 12000 (window 40960 from models.json)
   lan-ollama/nomic-embed-text     False      2048/-       512   -                not affected
   * = your settings default. at risk: 1
 
@@ -109,6 +110,8 @@ Lines that matter:
   extension API generateSummaryWithUsage: present
 ```
 
+The note previews the numbers `install.sh` will write: it derives `reserveTokens`/`keepRecentTokens` from that model's
+own window (the gateway's `/v1/models` answer when it replies, else what `models.json` declares — see `verify/sizing.py`).
 `AT RISK` just means "reasoning model, nothing patched yet" — that is what you expected to see. `*` marks the model Pi
 uses by default here, which is what `bash install.sh` will patch. If the `pi internals` line says **no** ("this pi already
 has upstream pi#11207 proposal 1"), your Pi is new enough that the config change alone may be sufficient — still

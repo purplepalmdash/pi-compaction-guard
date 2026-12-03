@@ -36,6 +36,9 @@ Made the fix machine-agnostic: nothing is named `arcb60` any more, and Pi versio
   clamped with a `(clamped to window N)` note, `--reserve` / `--keep` override one side, `--sizing fixed` restores the
   measured 128K pair. It also prints the guard's `MAX_DEPTH` / `MAX_CALLS` when a window needs more splitting than
   the shipped defaults (≈1M and up).
+- `verify/targets.py` previews the numbers in the AT RISK note (`install.sh would size it
+  reserveTokens … keepRecentTokens … (window N from server|models.json)`), so the sizing can be reviewed
+  before anything is written.
 - `--all-at-risk` now means "every reasoning model": the flag picks the target set and the idempotency check decides
   no-ops, so re-running it with `--reserve` / `--keep` re-sizes models that are already patched.
 

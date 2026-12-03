@@ -74,7 +74,8 @@ bash verify/selfcheck.sh
 ```
 --- every model on this machine, and whether it needs the fix (verify/targets.py)
   lan-ollama/qwen3:14b            True      40960/-      8192   -                AT RISK  *
-    → no compat.thinkingFormat (try 'qwen-chat-template'; …); no compaction.modelOverrides
+    → no compat.thinkingFormat (try 'qwen-chat-template'; …)；no compaction.modelOverrides —
+      install.sh 会按窗口配成 reserveTokens 12000 keepRecentTokens 12000（window 40960 from models.json）
   lan-ollama/nomic-embed-text     False      2048/-       512   -                not affected
   * = your settings default. at risk: 1
 
@@ -86,6 +87,7 @@ bash verify/selfcheck.sh
   inherits the session thinking level when summarizing: YES -> compaction can hit the token cap; the guard is needed
 ```
 
+- 那行说明里已经把 `install.sh` 打算写的数字预告给你了：`reserveTokens`/`keepRecentTokens` 是按这个模型自己的窗口算的（网关 `/v1/models` 有回应就用网关的，否则用 `models.json` 声明的；算法见 `verify/sizing.py`）。
 - `AT RISK` 的意思是"这是推理模型、还没打补丁"，正是你期望看到的；`*` 标的是 Pi 默认在用的模型，也就是不带参数时 `install.sh` 要改的那个。
 - `not affected` 表示那个模型不是推理模型，本来就不会出这个故障。
 - 自检脚本标签是英文的（内容与 `docs/guide-en.md` 一致），看数值就行。
