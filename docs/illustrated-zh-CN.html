@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>图解：Pi 自动压缩为什么反复失败，以及我是怎么修好的</title>
+<style>
+  @page { size: A4; margin: 16mm 14mm 16mm 14mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Noto Sans CJK SC", "Noto Sans SC", sans-serif; font-size: 10.5pt; color: #1f2430; line-height: 1.55; }
+  h1 { font-size: 21pt; margin: 0 0 2mm 0; color: #12386b; }
+  h2 { font-size: 14pt; margin: 7mm 0 2mm 0; color: #12386b; border-left: 4px solid #2f7bd6; padding-left: 3mm; }
+  h3 { font-size: 11.5pt; margin: 4mm 0 1.5mm 0; color: #23405e; }
+  p { margin: 1.5mm 0; }
+  .sub { color: #5b6472; font-size: 10pt; }
+  .card { border: 1px solid #d6dde7; border-radius: 2mm; padding: 3mm 4mm; margin: 3mm 0; background: #f7fafd; }
+  .warn { background: #fff4f2; border-color: #f0c8c0; }
+  .ok { background: #f2fbf4; border-color: #c6e6cc; }
+  code, pre { font-family: "Noto Sans Mono CJK SC", "DejaVu Sans Mono", monospace; }
+  code { background: #eef2f7; padding: 0 1mm; border-radius: 1mm; font-size: 9.5pt; white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
+  .errline { font-family: "Noto Sans Mono CJK SC", "DejaVu Sans Mono", monospace; font-size: 8.8pt; background: #fff4f2; border: 1px solid #f0c8c0; border-radius: 1.5mm; padding: 1.5mm 2.5mm; margin: 2.5mm 0; word-break: break-word; }
+  svg { display: block; max-width: 100%; }
+  .fig, .cap, table, pre, .card { page-break-inside: avoid; }
+  h2, h3 { page-break-after: avoid; }
+  .cap { page-break-before: avoid; }
+  pre { background: #14212f; color: #e8eef7; padding: 2.5mm 3mm; border-radius: 1.5mm; font-size: 8.6pt; line-height: 1.45; white-space: pre-wrap; }
+  table { width: 100%; border-collapse: collapse; font-size: 9.5pt; margin: 2mm 0; }
+  th, td { border: 1px solid #cfd8e3; padding: 1.6mm 2mm; text-align: left; vertical-align: top; }
+  th { background: #eaf1f9; }
+  td code, th code { background: transparent; padding: 0; color: #12386b; font-weight: 600; }
+  .yes { color: #177245; font-weight: 700; }
+  .no { color: #b4231f; font-weight: 700; }
+  .fig { margin: 3mm 0 1mm 0; }
+  .cap { color: #5b6472; font-size: 9pt; margin-bottom: 4mm; }
+  .pagebreak { page-break-before: always; }
+  .kicker { font-size: 9.5pt; letter-spacing: .06em; color: #2f7bd6; text-transform: uppercase; }
+  .two { display: flex; gap: 4mm; }
+  .two > div { flex: 1; }
+</style>
+</head>
+<body>
+
+<div class="kicker">pi coding agent · 故障诊断记录 · 2026-12-02</div>
+<h1>图解：Pi 自动压缩为什么反复失败，以及我是怎么修好的</h1>
+<div class="errline">报错原文：Auto-compaction failed: Summarization failed: generation hit the token cap and the summary is incomplete</div>
+<div class="sub">模型：<code>arcb60 / qwen3.8-flash-next-iq3_s</code>（上下文 131072，输出上限 16384）· pi 版本 1.7.0 · 参考上游 issue <code>earendil-works/pi#11207</code></div>
+
+<div class="card ok"><b>一句话结论</b><br>
+Pi 让"总结员"一边<b>打草稿（思考）</b>一边写总结，而草稿和总结<b>共用同一张纸（输出上限）</b>。
+草稿把纸写满了，总结就被撕掉，而且 Pi 的做法是"撕掉就整个作废"——于是下一轮又超限、又撕掉，看起来就是"反复失败"。
+我做了两件事：<b>① 让总结员不要打草稿（只有关键词）；② 就算纸不够，也要留下一份能用的简版总结，而不是全撕掉。</b></div>
+
+<h2>1. 先用一个类比：搬家打包</h2>
+<p>聊天越聊越长，Pi 的"记忆房间"（上下文窗口 131072 token）会满。满了之后，Pi 会自动做一次<b>压缩</b>：
+把旧的对话<b>打包成一个小箱子</b>（一份结构化摘要），旧箱子留在记忆里，房间腾出空间继续聊。</p>
+<p>负责打包的是一个 AI"打包工"。这个模型有个习惯：<b>先在纸上写草稿（thinking），再写正式的装箱清单（summary）</b>。
+问题在于——<b>草稿和清单加起来，只允许写 16384 个字（模型输出上限）</b>。</p>
+
+<div class="fig">
+<svg viewBox="0 0 720 210" width="100%" style="max-height:62mm">
+  <!-- page 1: before -->
+  <text x="10" y="16" font-size="11" fill="#b4231f" font-weight="bold">修好之前：草稿写满了整张纸</text>
+  <rect x="10" y="26" width="200" height="150" rx="4" fill="#ffffff" stroke="#8a95a5"/>
+  <rect x="16" y="32" width="188" height="118" fill="#f6d3ce"/>
+  <text x="24" y="60" font-size="10" fill="#7a1f1a">草稿（thinking）</text>
+  <text x="24" y="76" font-size="9" fill="#7a1f1a">"让我想想，先回顾目标，</text>
+  <text x="24" y="90" font-size="9" fill="#7a1f1a">再想想哪个文件重要，</text>
+  <text x="24" y="104" font-size="9" fill="#7a1f1a">再想想下一步……"</text>
+  <rect x="16" y="152" width="188" height="18" fill="#ffd9a8"/>
+  <text x="20" y="165" font-size="9" fill="#7a4b12">清单只剩一行，被撕掉 ✗</text>
+  <text x="230" y="60" font-size="10" fill="#1f2430">纸 = 一次回答的输出上限 16384</text>
+  <text x="230" y="78" font-size="10" fill="#5b6472">草稿越长，清单越短。</text>
+  <text x="230" y="96" font-size="10" fill="#5b6472">写到纸边 → 服务端返回 "length"（写完了吗？没有）</text>
+  <text x="230" y="114" font-size="10" fill="#b4231f">Pi 的判断：清单不完整 ⇒ 整箱作废，什么都不留</text>
+  <!-- page 2: after -->
+  <text x="230" y="146" font-size="11" fill="#177245" font-weight="bold">修好之后：不打草稿，直接写清单</text>
+  <rect x="230" y="156" width="200" height="46" rx="4" fill="#ffffff" stroke="#8a95a5"/>
+  <rect x="236" y="162" width="188" height="34" fill="#c9e9d3"/>
+  <text x="242" y="177" font-size="9" fill="#14532d">正式清单（目标 / 进度 / 下一步 / 关键上下文）</text>
+  <text x="242" y="191" font-size="9" fill="#14532d">草稿 = 0，纸全部留给清单 ✓</text>
+  <rect x="450" y="156" width="260" height="46" rx="4" fill="#f2fbf4" stroke="#c6e6cc"/>
+  <text x="458" y="172" font-size="9" fill="#14532d">实测：一份完整结构化摘要只用 499 个字</text>
+  <text x="458" y="186" font-size="9" fill="#14532d">（草稿 0 个字）——纸绰绰有余</text>
+</svg>
+</div>
+<div class="cap">图 1　同一个"打包"请求，草稿占位与不占位的差别。</div>
+
+<h2>2. 数字上看：房间 128K，纸只有 16K</h2>
+<table>
+<tr><th>是什么</th><th>大小</th><th>说明</th></tr>
+<tr><td>记忆房间（上下文窗口）</td><td>131072 token</td><td>满了就要打包压缩</td></tr>
+<tr><td>一次回答的纸（输出上限）</td><td>16384 token</td><td><b>草稿和清单共用</b>，不是各自 16K</td></tr>
+<tr><td>打包时待读的旧对话（transcript）</td><td>可达 ~11 万 token</td><td>旧对话越长，"纸"会被进一步压缩（Pi 会把输入+输出都塞进房间）</td></tr>
+<tr><td>一份清单实际需要</td><td>约 500–1500 token</td><td>很小 → 说明<b>失败不是因为清单太长，而是草稿太能吃</b></td></tr>
+</table>
+
+<div class="fig">
+<svg viewBox="0 0 720 186" width="100%" style="max-height:56mm">
+  <text x="10" y="14" font-size="11" font-weight="bold" fill="#23405e">纸（输出上限 16384）被怎么花掉</text>
+  <!-- before bar -->
+  <text x="10" y="36" font-size="10">修好前</text>
+  <rect x="70" y="24" width="500" height="20" fill="#eef2f7" stroke="#cfd8e3"/>
+  <rect x="70" y="24" width="430" height="20" fill="#f6d3ce"/>
+  <text x="80" y="38" font-size="9" fill="#7a1f1a">草稿 thinking（会话思考等级越高越长）</text>
+  <rect x="500" y="24" width="70" height="20" fill="#ffd9a8"/>
+  <text x="504" y="38" font-size="9" fill="#7a4b12">清单</text>
+  <text x="590" y="38" font-size="10" fill="#b4231f" font-weight="bold">✗ 撞到纸边</text>
+  <!-- after bar -->
+  <text x="10" y="70" font-size="10">修好后</text>
+  <rect x="70" y="58" width="500" height="20" fill="#eef2f7" stroke="#cfd8e3"/>
+  <rect x="70" y="58" width="150" height="20" fill="#c9e9d3"/>
+  <text x="80" y="72" font-size="9" fill="#14532d">清单（完整）</text>
+  <text x="230" y="72" font-size="9" fill="#5b6472">草稿 0 · 剩余空间原封不动</text>
+  <text x="590" y="72" font-size="10" fill="#177245" font-weight="bold">✓ 一次成功</text>
+  <!-- room bar -->
+  <text x="10" y="110" font-size="11" font-weight="bold" fill="#23405e">记忆房间（131072）与压缩触发点</text>
+  <rect x="70" y="118" width="630" height="22" fill="#eef2f7" stroke="#cfd8e3"/>
+  <rect x="70" y="118" width="514" height="22" fill="#d7e6f7"/>
+  <text x="80" y="133" font-size="9" fill="#23405e">原设定：到 114688 才打包（房间几乎塞满才动手）</text>
+  <line x1="584" y1="112" x2="584" y2="150" stroke="#b4231f" stroke-width="1.5"/>
+  <text x="292" y="163" font-size="9" fill="#b4231f">改后：到 107072 就动手打包</text>
+  <text x="292" y="176" font-size="9" fill="#b4231f">→ 待打包的东西更少，纸也更宽</text>
+</svg>
+</div>
+<div class="cap">图 2　两处配置改动：一处省下草稿，一处提前打包。</div>
+
+<h2>3. 为什么是"<b>反复</b>"失败，而不是失败一次</h2>
+<div class="fig">
+<svg viewBox="0 0 720 200" width="100%" style="max-height:60mm">
+  <defs>
+    <marker id="a" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="#8a95a5"/></marker>
+  </defs>
+  <rect x="10" y="20" width="150" height="42" rx="4" fill="#eaf1f9" stroke="#cfd8e3"/>
+  <text x="22" y="38" font-size="9.5">① 房间超限</text>
+  <text x="22" y="52" font-size="8.5" fill="#5b6472">115k &gt; 阈值</text>
+  <rect x="196" y="20" width="150" height="42" rx="4" fill="#eaf1f9" stroke="#cfd8e3"/>
+  <text x="208" y="38" font-size="9.5">② 自动压缩</text>
+  <text x="208" y="52" font-size="8.5" fill="#5b6472">请模型写清单</text>
+  <rect x="382" y="20" width="150" height="42" rx="4" fill="#fff4f2" stroke="#f0c8c0"/>
+  <text x="394" y="38" font-size="9.5">③ 草稿撑破纸</text>
+  <text x="394" y="52" font-size="8.5" fill="#7a1f1a">stopReason = length</text>
+  <rect x="568" y="20" width="142" height="42" rx="4" fill="#fff4f2" stroke="#f0c8c0"/>
+  <text x="578" y="38" font-size="9.5">④ 清单被丢弃</text>
+  <text x="578" y="52" font-size="8.5" fill="#7a1f1a">没有任何压缩记录</text>
+  <line x1="160" y1="41" x2="194" y2="41" stroke="#8a95a5" marker-end="url(#a)"/>
+  <line x1="346" y1="41" x2="380" y2="41" stroke="#8a95a5" marker-end="url(#a)"/>
+  <line x1="532" y1="41" x2="566" y2="41" stroke="#8a95a5" marker-end="url(#a)"/>
+  <path d="M639 62 L639 120 L90 120 L90 64" fill="none" stroke="#b4231f" stroke-dasharray="4 3" marker-end="url(#a)"/>
+  <text x="250" y="114" font-size="9.5" fill="#b4231f">房间还是超限 → 下一回合再来一遍（无退避、无冷却）</text>
+  <text x="10" y="150" font-size="10" fill="#1f2430">你看到的：<code>Auto-compaction failed: … hit the token cap and the summary is incomplete</code> 反复出现，</text>
+  <text x="10" y="168" font-size="10" fill="#1f2430">严重时回答直接变短/中断（模型为了挤进房间被强行截断，恢复压缩也失败）。</text>
+</svg>
+</div>
+<div class="cap">图 3　死循环：失败不留下任何记录，所以每一轮都从零开始重复同一个注定失败的请求。</div>
+
+<div class="card warn"><b>顺带排除了两种"想当然"的解释</b><br>
+① 不是"网关/服务端坏了"：直接问网关要一份摘要，它能在 499 字内正常返回。
+② 不是"清单需要 16K 那么多字"：完整清单只要 500–1500 字。<br>
+真正的组合条件是：<b>摘要请求继承了会话的思考等级</b>（Pi 1.7.0 的行为）＋ <b>这个网关默认开启思考</b>（实测：不带参数就返回 <code>reasoning_content</code>）。</div>
+
+<div class="pagebreak"></div>
+
+<h2>4. 我改了三处（都只针对这一个模型）</h2>
+<div class="fig">
+<svg viewBox="0 0 720 235" width="100%" style="max-height:70mm">
+  <defs><marker id="b" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="#2f7bd6"/></marker></defs>
+  <rect x="10" y="10" width="200" height="210" rx="5" fill="#fff4f2" stroke="#f0c8c0"/>
+  <text x="24" y="32" font-size="11" font-weight="bold" fill="#7a1f1a">病症</text>
+  <text x="24" y="52" font-size="9">· 草稿吃掉输出预算</text>
+  <text x="24" y="70" font-size="9">· 清单被撕掉，什么都没留</text>
+  <text x="24" y="88" font-size="9">· 每轮重复，无退避</text>
+  <text x="24" y="106" font-size="9">· 严重时回答被强行截断</text>
+  <text x="24" y="130" font-size="9" fill="#7a1f1a">上游 issue #11207：</text>
+  <text x="24" y="146" font-size="9" fill="#7a1f1a">"服务端补不了，根子在</text>
+  <text x="24" y="162" font-size="9" fill="#7a1f1a">思考与输出共享预算"</text>
+  <text x="24" y="186" font-size="9" fill="#7a1f1a">→ 上游只修了"别打草稿"，</text>
+  <text x="24" y="202" font-size="9" fill="#7a1f1a">   "撕掉也要留东西"被拒绝</text>
+
+  <line x1="212" y1="115" x2="248" y2="115" stroke="#2f7bd6" stroke-width="1.6" marker-end="url(#b)"/>
+
+  <rect x="255" y="10" width="205" height="64" rx="5" fill="#f2fbf4" stroke="#c6e6cc"/>
+  <text x="268" y="28" font-size="10" font-weight="bold" fill="#14532d">补丁 A · 会写字的纸条</text>
+  <text x="268" y="44" font-size="8.5">models.json: thinkingFormat=</text>
+  <text x="268" y="57" font-size="8.5">qwen-chat-template</text>
+  <text x="268" y="70" font-size="8.5" fill="#5b6472">= 用网关听得懂的话说"别打草稿"</text>
+
+  <rect x="255" y="82" width="205" height="58" rx="5" fill="#f2fbf4" stroke="#c6e6cc"/>
+  <text x="268" y="100" font-size="10" font-weight="bold" fill="#14532d">补丁 B · 提前打包</text>
+  <text x="268" y="116" font-size="8.5">settings.json: reserveTokens</text>
+  <text x="268" y="129" font-size="8.5">24000 / keepRecent 20000</text>
+  <text x="268" y="142" font-size="8.5" fill="#5b6472">= 房间八分满就动手</text>
+
+  <rect x="255" y="148" width="205" height="72" rx="5" fill="#f2fbf4" stroke="#c6e6cc"/>
+  <text x="268" y="166" font-size="10" font-weight="bold" fill="#14532d">补丁 C · 打包督导员</text>
+  <text x="268" y="182" font-size="8.5">extensions/compaction-guard.ts</text>
+  <text x="268" y="195" font-size="8.5">① 自己关草稿（双保险）</text>
+  <text x="268" y="208" font-size="8.5">② 撑破纸就把旧对话分半重试</text>
+  <text x="268" y="221" font-size="8.5">③ 还写不完整 → 宁可不打包</text>
+
+  <rect x="478" y="10" width="232" height="210" rx="5" fill="#eaf1f9" stroke="#cfd8e3"/>
+  <text x="492" y="30" font-size="11" font-weight="bold" fill="#23405e">改动范围（刻意很小）</text>
+  <text x="492" y="52" font-size="9">· 只影响 arcb60 下这一个模型</text>
+  <text x="492" y="70" font-size="9">· 上下文/费用/输出上限：未改</text>
+  <text x="492" y="88" font-size="9">· 其它 provider：完全不受影响</text>
+  <text x="492" y="106" font-size="9">· pi 安装本体：一行未动</text>
+  <text x="492" y="130" font-size="9" fill="#14532d">回滚：changes/revert_changes.py</text>
+  <text x="492" y="148" font-size="9" fill="#14532d">备份：changes/backup/&lt;时间戳&gt;/</text>
+  <text x="492" y="172" font-size="9" fill="#23405e">A 单独用 / C 单独用都不够，</text>
+  <text x="492" y="188" font-size="9" fill="#23405e">必须 A（或 C 的自关草稿）+ "不打草稿"</text>
+  <text x="492" y="204" font-size="9" fill="#23405e">同时到位 —— 见第 5 节实验。</text>
+</svg>
+</div>
+<div class="cap">图 4　三处改动分别治什么，以及为什么必须成对出现。</div>
+
+<h2>5. 关键实验：为什么"只改一半"没用</h2>
+<p>我按 2×2 做了对照（强制小纸量，放大症状；脚本 <code>verify/summarize_matrix.mjs</code>）：</p>
+<table>
+<tr><th>告诉网关"别打草稿"了吗</th><th>摘要请求还带思考吗</th><th>结果</th><th>说明</th></tr>
+<tr><td>没有（原配置）</td><td>带（继承会话）</td><td class="yes">侥幸成功 / <span class="no">随机失败</span></td><td>1259 字里 436 字是草稿 —— 草稿再长一点就爆，正是用户"有时行有时不行"的原因</td></tr>
+<tr><td>没有</td><td>说不带（但网关默认开）</td><td class="no">失败</td><td>客户端说"off"，网关照样打草稿 → 必须用网关听得懂的参数</td></tr>
+<tr><td>有</td><td>带（Pi 默认继承）</td><td class="no">失败</td><td>Pi 的默认压缩路径仍然请求思考 → 光改配置不够</td></tr>
+<tr><td>有</td><td class="yes">不带</td><td class="yes">成功（499 字，草稿 0）</td><td>这就是补丁 A + C 的组合</td></tr>
+</table>
+
+<h2>6. 督导员怎么做：分半重试，写不完整就不打包（补丁 C 的核心）</h2>
+<div class="fig">
+<svg viewBox="0 0 720 232" width="100%" style="max-height:64mm">
+  <defs><marker id="c" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="#2f7bd6"/></marker></defs>
+  <rect x="10" y="15" width="200" height="58" rx="5" fill="#eaf1f9" stroke="#cfd8e3"/>
+  <text x="22" y="33" font-size="9.5" font-weight="bold">第 1 步 · 照常打包</text>
+  <text x="22" y="48" font-size="8.5">还是 Pi 原样的清单格式，</text>
+  <text x="22" y="61" font-size="8.5">只是把"打草稿"关掉</text>
+  <rect x="240" y="15" width="200" height="58" rx="5" fill="#eef2f7" stroke="#cfd8e3"/>
+  <text x="252" y="33" font-size="9.5" font-weight="bold">第 2 步 · 对半分再合并</text>
+  <text x="252" y="48" font-size="8.5">清单撑破了纸 → 旧对话对半分，</text>
+  <text x="252" y="61" font-size="8.5">各写一小份，再按时序合并重抄</text>
+  <rect x="470" y="15" width="240" height="58" rx="5" fill="#fff9ec" stroke="#ecdcb8"/>
+  <text x="482" y="33" font-size="9.5" font-weight="bold" fill="#7a4b12">第 3 步 · 写不完整就不打包</text>
+  <text x="482" y="48" font-size="8.5" fill="#7a4b12">绝不交一份残缺清单冒充成功：</text>
+  <text x="482" y="61" font-size="8.5" fill="#7a4b12">原对话完整保留 + 留一条说明</text>
+  <line x1="210" y1="44" x2="238" y2="44" stroke="#2f7bd6" marker-end="url(#c)"/>
+  <line x1="440" y1="44" x2="468" y2="44" stroke="#2f7bd6" marker-end="url(#c)"/>
+  <text x="10" y="95" font-size="9.5" fill="#1f2430">规则：<b>清单要么完整、要么不写</b>。Pi 原本的行为是"清单被撕 = 这次压缩作废，而且什么都不留"，</text>
+  <text x="10" y="110" font-size="9.5" fill="#1f2430">于是每轮都重新撞同一面纸墙 —— 就是你看到的那句报错。分半之后，小块不会撑破纸。</text>
+  <text x="10" y="130" font-size="9.5" fill="#5b6472">成本有上界：最多分 3 层、12 次请求（可用环境变量调）。过程与失败原因写进压缩记录 <code>details.guard</code>，</text>
+  <text x="10" y="145" font-size="9.5" fill="#5b6472">取消时还会在会话里留一条 <code>compaction-guard-diagnostic</code>（不进模型上下文，只给你看）。</text>
+  <text x="10" y="170" font-size="10" font-weight="bold" fill="#23405e">实测（故意让模型每次都撑破纸）：</text>
+  <text x="10" y="185" font-size="9">分 2 半 → 4 份 → 12 次请求后收手 → 这次不打包，原对话保留，诊断条目写好</text>
+  <text x="10" y="205" font-size="10" font-weight="bold" fill="#177245">实测（只有大请求撑破纸 / 正常情况）：</text>
+  <text x="10" y="220" font-size="9">分半 + 合并 = 10 次请求，清单照样写出　｜　正常时第 1 步一次成功（草稿字数 0）</text>
+</svg>
+</div>
+<div class="cap">图 5　三步：照常打包 → 撑破纸就分半重试 → 仍不完整就不打包（原对话保留，绝不冒充成功）。</div>
+<div class="card"><b>如果只记住三句话</b><br>
+① 病根：这个模型"打草稿"和"写清单"共用一张纸，草稿太长，清单被撕，而且撕了就等于全丢。<br>
+② 药方：告诉网关"别打草稿"（配置）＋ 让打包工自己关草稿、撑破纸就分半重试、仍不完整就不打包（扩展）＋ 房间八分满就提前打包（配置）。<br>
+③ 效果：那句报错不再出现；正常情况下压缩每次都成功，真的写不下时原对话完整保留（不会悄悄丢东西），并按第 7 节调窗口。</div>
+
+<div class="pagebreak"></div>
+
+<h2>7. 真实会话对照实验（不碰你的正式配置）</h2>
+<p>为了不出意外，我在<b>隔离目录</b>里起了一个"小号 pi"（同样的网关，把房间故意缩到 24K、纸故意缩到 200 字，症状放大），跑同一个任务两遍：</p>
+<div class="two">
+<div class="card warn">
+<b>关掉督导员（Pi 原本的行为）</b>
+<pre>COMPACT_FAILED  reason=threshold  (×2)
+  Auto-compaction failed: Turn prefix
+  summarization failed: generation hit
+  the token cap and the summary is
+  incomplete            ← 与你的报错同一句
+COMPACT_FAILED  reason=overflow
+  Context overflow recovery failed:
+  …hit the token cap…</pre>
+<p class="sub">会话里<b>一条压缩记录都没有</b>，任务最后被强行截断（模型只写了 1 个字就说"写完了"）。</p>
+</div>
+<div class="card ok">
+<b>开启督导员（我们的补丁）</b>
+<pre>COMPACT_OK reason=threshold fromExtension=true
+         921 字   steps=[pi-default+thinking-off]
+COMPACT_OK reason=threshold fromExtension=true
+         903 字   steps=[pi-default+thinking-off]
+COMPACT_OK reason=overflow  fromExtension=true
+         851 字   steps=[pi-default+thinking-off]</pre>
+<p class="sub">3 次压缩全部成功，每次都只用第 1 步，草稿字数 0（说明草稿确实被关掉了）。</p>
+</div>
+</div>
+
+<h2>8. 预期效果 &amp; 怎么自己确认</h2>
+<table>
+<tr><th>你会看到</th><th>说明</th></tr>
+<tr><td><code>Auto-compaction failed: … token cap …</code> 不再出现</td><td>主要目标；草稿不再吃预算，撞纸也会先分半重试</td></tr>
+<tr><td>压缩时提示 <code>Auto-compacting…</code> 后正常继续，长会话不再中途变短</td><td>压缩记录真的写进了会话（<code>fromHook=true</code>）</td></tr>
+<tr><td>看到 <code>compaction-guard: summarizing in 2 parts (18 + 18 messages, depth 1)</code></td><td>分半重试在工作——<b>这不是错误</b>，接着会合并成一份清单</td></tr>
+<tr><td>看到 <code>compaction-guard: … Original context retained</code></td><td>这次<b>没有</b>压缩（模型连小块都写不完）。原对话完整保留，不是丢东西；需要按第 7 节调窗口 / 换更大上下文的模型</td></tr>
+<tr><td>回答的思考/工具调用行为不变</td><td>草稿只在<b>写清单那一刻</b>被关掉；正常回答的思考等级完全没动</td></tr>
+<tr><td>长会话更省钱一点</td><td>提前打包 + 保留区更小 → 每次请求携带的历史更少（实测 prefill ≈ 1270 token/s，也更少等待）</td></tr>
+</table>
+<p><b>确认方法：</b>正在开的会话里先执行 <code>/reload</code>（扩展需要重新加载），之后长会话里跑一段，看是否还会出现那一句报错；
+想看细节就设 <code>PI_COMPACTION_GUARD_VERBOSE=1 pi …</code>，会打印每次请求的纸量/草稿字数/停止原因。</p>
+<pre># 复现实验（只读，不改你的正式配置）
+bash verify/e2e_compaction.sh          # 对照：守护关=复现报错；守护开=全部成功
+node --experimental-strip-types verify/extension_handler_test.mjs
+bash verify/probe_gateway.sh           # 证明这个网关只认哪种"关草稿"参数</pre>
+
+<h2>9. 三个常见疑问</h2>
+<div class="card"><b>Q1　关掉草稿会不会让总结变笨？</b><br>A：几乎不会。清单本身只要 500–1500 字，写清单不需要长篇推理；
+而且真撑破纸时会分半重试（第 2 步），小块清单更容易写完整。上游 Pi 团队自己也把"写清单不打草稿"作为正式修复（#11213，已合并但未发版）。</div>
+<div class="card"><b>Q2　为什么不在网关/服务端修？</b><br>A：实测证明服务端无能为力——它已经能正常返回摘要；
+问题在客户端"请求时要求思考"+"把思考与摘要共用一份预算"+"截断即作废"。上游也明确：这是模型限制，服务端补丁补不了。</div>
+<div class="card"><b>Q3　以后升级 pi 会不会又被打回原形？</b><br>A：升级后第 1 步会与上游修复重合（无害），但
+"撞纸就分半重试 + 写不完整就不打包 + 诊断记录"上游已明确<b>不打算做</b>（proposal 2 = NOT PLANNED），所以这个扩展要长期保留；
+升级 pi 后先跑 <code>verify/e2e_compaction.sh</code>，若扩展 API 变动，Pi 会打印错误并回落到默认压缩（<code>changes/CHANGES.md</code> 列了依赖的具体 API）。</div>
+
+<div class="sub" style="margin-top:6mm">所有事实与数字都来自本机实测，脚本与原始输出：<code>/media/nvme/Code1/compaction/verify/</code>；
+文字版方案：<code>docs/solution.md</code>；精确改动清单：<code>changes/CHANGES.md</code>；记忆与进度：<code>MEMORY.md</code>、<code>PROGRESS.md</code>。</div>
+
+</body>
+</html>
