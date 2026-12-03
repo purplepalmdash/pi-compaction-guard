@@ -104,6 +104,9 @@ def collect(do_probe=True):
             mid = m.get("id") or "?"
             key = f"{pname}/{mid}"
             srv = limits.get(mid) or {}
+            probe_err = limits.get("_error")
+            # None = we did not ask, or the server listed nothing: never claim the id is missing
+            in_list = None if (probe_err or not limits) else (mid in limits)
             compat = {**(prov.get("compat") or {}), **(m.get("compat") or {})}
             rows.append({
                 "target": key,
@@ -116,6 +119,8 @@ def collect(do_probe=True):
                 "maxTokens": m.get("maxTokens"),
                 "serverContext": srv.get("context"),
                 "serverOutput": srv.get("output"),
+                "probeError": probe_err,
+                "idInServerList": in_list,
                 "thinkingFormat": compat.get("thinkingFormat"),
                 "chatTemplateKwargs": compat.get("chatTemplateKwargs") or {},
                 "suggestFormat": thinking_format(mid, prov, base),
@@ -170,6 +175,12 @@ def verdict(r):
         notes.append(f"no compaction.modelOverrides — install.sh would size it "
                      f"reserveTokens {ov['reserveTokens']} keepRecentTokens {ov['keepRecentTokens']} "
                      f"(window {w} from {src})")
+    if r.get("idInServerList") is False:
+        notes.append("this model id is NOT in the server's /v1/models list — the id in models.json likely "
+                     "differs from what the server serves (list them: curl -s <baseUrl>/v1/models); "
+                     "pi would get model-not-found when it calls this one, and the window stays unverified")
+    elif r.get("probeError") and not r["serverContext"]:
+        notes.append(f"gateway did not answer /v1/models ({str(r['probeError'])[:60]}) — window taken from models.json")
     if r["serverContext"] and r["contextWindow"] and int(r["serverContext"]) < int(r["contextWindow"]):
         notes.append(f"declared window {r['contextWindow']} > server {r['serverContext']} — lower it or fix models.json")
     if notes:
@@ -248,6 +259,15 @@ def main():
         print(f"  all of them at once:  bash install.sh --targets '{','.join(risky)}'")
         print("  (or: bash install.sh --all-at-risk)")
         print("  then: /reload in every running pi session, and re-run: bash verify/selfcheck.sh")
+        unconf = [r for r in rows if r["reasoning"] and not r["serverContext"]]
+        if unconf:
+            print("  confirm a window the server did not report:")
+            for r in unconf[:10]:
+                print(f"    PROVIDER={r['provider']} MODEL={r['model']} bash verify/probe_gateway.sh")
+            if len(unconf) > 10:
+                print(f"    … {len(unconf) - 10} more: python3 verify/targets.py --json | "
+                      f"python3 -c \"import json,sys; [print(m['provider'],m['model']) for m in "
+                      f"json.load(sys.stdin)['models'] if m['reasoning'] and not m['serverContext']]\"")
     else:
         print("next: nothing to install - every reasoning model here is already patched. "
               "Proof it holds on your server: PROVIDER=<p> MODEL=<m> bash verify/e2e_compaction.sh")

@@ -37,7 +37,6 @@ TARGETS_OUT=$(python3 verify/targets.py 2>&1)
 printf '%s\n' "$TARGETS_OUT" | sed 's/^/  /'
 NEEDS=$(printf '%s\n' "$TARGETS_OUT" | sed -n 's/^needing config: \([0-9]*\).*/\1/p')
 EXT_OK=$(printf '%s\n' "$TARGETS_OUT" | grep -c 'guard extension: installed' || true)
-UNCONFIRMED=$(printf '%s\n' "$TARGETS_OUT" | grep -c 'window .* from models.json' || true)
 
 echo "--- target model: $KEY"
 python3 - "$AGENT" "${PROVIDER:-}" "${MODEL:-}" <<'PY'
@@ -158,10 +157,7 @@ else
   echo "  nothing to install here. to prove the fix on your own server:"
   echo "     PROVIDER=${PROVIDER:-<p>} MODEL=${MODEL:-<m>} bash verify/e2e_compaction.sh"
 fi
-if [ "${UNCONFIRMED:-0}" != "0" ]; then
-  echo "  windows taken from models.json above were not confirmed by the gateway; confirm them with:"
-  echo "     PROVIDER=${PROVIDER:-<p>} MODEL=${MODEL:-<m>} bash verify/probe_gateway.sh"
-fi
+# (windows the server did not confirm are listed by name in the targets.py "next:" block above)
 
 if [ "${1:-}" = "--llm" ]; then
   echo "--- smoke test (one real chat round-trip)"

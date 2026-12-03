@@ -250,6 +250,7 @@ which is exactly why `install.sh` does both.
 
 | Symptom | What to do |
 |---|---|
+| The table says `this model id is NOT in the server's /v1/models list` | the `id` in your `models.json` is not what that server serves (and its window can never be verified). List the real ids: `curl -s <baseUrl>/v1/models`, then fix `models.json` and re-run `bash verify/selfcheck.sh` |
 | `install.sh` / `apply_changes.py` says `not found in …: <name>/<model>` | it prints the provider/model names you actually have — pick one: `bash install.sh --targets "<name>/<model>"` (or `--all-at-risk`) → §6a |
 | `selfcheck` prints `not affected` for a model | correct: it is not a reasoning model, Pi never asks it to think while summarising. Find the reasoning model you are actually using with `python3 verify/targets.py` |
 | Pi notifies `server rejected chat_template_kwargs; continuing without the body flag` | your server does not accept that parameter. Harmless: the guard drops it and continues; run `verify/probe_gateway.sh` to find the parameter your server does accept (§6b) |

@@ -45,6 +45,11 @@ Made the fix machine-agnostic: nothing is named `arcb60` any more, and Pi versio
   per pending model with the numbers it would write, plus the `/reload` and re-check steps; `--commands` prints just
   the commands. `verify/selfcheck.sh` closes with a `what to run next` section (and a `probe_gateway.sh` hint when a
   window was taken from `models.json` instead of the server).
+- The table now separates "the gateway never answered" from "the gateway answered but does not serve this id":
+  rows carry `this model id is NOT in the server's /v1/models list …` (a wrong `id` in models.json — pi would get
+  model-not-found, and that model's window can never be verified) vs `gateway did not answer /v1/models (…)`.
+  The `next:` block lists a `PROVIDER=… MODEL=… bash verify/probe_gateway.sh` line for each model whose window the
+  server did not confirm, instead of selfcheck pointing at its own target.
 - `--all-at-risk` now means "every reasoning model": the flag picks the target set and the idempotency check decides
   no-ops, so re-running it with `--reserve` / `--keep` re-sizes models that are already patched.
 

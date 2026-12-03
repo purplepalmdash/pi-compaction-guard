@@ -221,6 +221,7 @@ thinkingFormat=qwen-chat-template thinkingLevel=off    -> OK   (清单 2359 字�
 
 | 现象 | 怎么办 |
 |---|---|
+| 表格里出现 `this model id is NOT in the server's /v1/models list` | `models.json` 里那个 `id` 和网关实际提供的不一致（所以窗口也永远无法核实）。先列真名：`curl -s <baseUrl>/v1/models`，改好 `models.json` 再 `bash verify/selfcheck.sh` |
 | `install.sh` / `apply_changes.py` 说 `not found in …: <名字>/<模型>` | 它会把你机器上真实的 provider/模型名列出来，挑一个：`bash install.sh --targets "<名字>/<模型>"`（或 `--all-at-risk`）→ 第 6a 节 |
 | selfcheck 某行写 `not affected` | 正常：那不是推理模型，本来就不会打草稿。用 `python3 verify/targets.py` 找到你真正在用的推理模型 |
 | Pi 提示 `server rejected chat_template_kwargs; continuing without the body flag` | 你的服务器不认这个参数。不影响使用：守护会自动丢掉它继续；想找到你服务器认的参数就跑 `verify/probe_gateway.sh`（第 6b 节） |

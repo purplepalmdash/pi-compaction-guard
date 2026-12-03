@@ -23,3 +23,7 @@ next: copy one of these (each line patches ONE model, numbers derived from that 
   all of them at once:  bash install.sh --targets 'cloud-gateway/reasoner-pro,lan-ollama/qwen3:14b,lan-vllm/DeepSeek-R1-Q4'
   (or: bash install.sh --all-at-risk)
   then: /reload in every running pi session, and re-run: bash verify/selfcheck.sh
+  confirm a window the server did not report:
+    PROVIDER=cloud-gateway MODEL=reasoner-pro bash verify/probe_gateway.sh
+    PROVIDER=lan-ollama MODEL=qwen3:14b bash verify/probe_gateway.sh
+    PROVIDER=lan-vllm MODEL=DeepSeek-R1-Q4 bash verify/probe_gateway.sh
